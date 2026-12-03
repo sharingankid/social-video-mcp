@@ -1,6 +1,6 @@
 [project]
 name = "social-video-mcp"
-version = "2.2.3"
+version = "2.2.4"
 description = "MCP server to summarize TikTok, Instagram and YouTube videos, photo posts, carousels, playlists and whole profiles (metadata, local Whisper transcripts, key frames, photos, statistics, multiple accounts), with optional, guarded direct messages on Instagram and TikTok."
 readme = "README.md"
 license = "MIT"

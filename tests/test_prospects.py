@@ -54,6 +54,8 @@ def _campaign(**kw) -> pros.Campaign:
     ("https://linktr.ee/lu", "", ("link_page", "Linktree")),
     ("https://app.iarabeauty.com/pro/lu-beauty", "", ("booking", "Iara")),
     ("https://bento.me/lu", "", ("link_page", "Bento")),
+    ("https://urls.fr/AbC12", "", ("short_link", "urls.fr")),
+    ("https://dikidi.net/123456", "", ("booking", "Dikidi")),
     ("https://wa.me/33600000000", "", ("messaging", "WhatsApp")),
     ("https://lunails.fr/", "", ("website", "lunails.fr")),
     ("https://www.instagram.com/lu_backup/", "", ("none", None)),
