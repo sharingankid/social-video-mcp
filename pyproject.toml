@@ -1,7 +1,7 @@
 [project]
 name = "social-video-mcp"
-version = "1.1.2"
-description = "MCP server to summarize TikTok, Instagram and YouTube videos and playlists: metadata, local Whisper transcripts, key frames, multiple accounts."
+version = "1.2.0"
+description = "MCP server to summarize TikTok, Instagram and YouTube videos, photo posts, carousels, playlists and whole profiles: metadata, local Whisper transcripts, key frames, photos, statistics, multiple accounts."
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11"
@@ -10,6 +10,7 @@ dependencies = [
     "mcp>=2.3,<3",
     "yt-dlp[default,curl-cffi]>=2026.10.26",
     "faster-whisper>=1.2",
+    "gallery-dl>=1.32",
 ]
 
 [project.optional-dependencies]

@@ -7,7 +7,7 @@ uv sync --extra dev
 uv run pytest
 ```
 
-The tests never touch the real sites: they use local videos, a local HTTP server, and the real MCP server over stdio.
+The tests never touch the real sites: they use local videos, a local HTTP server, a stand-in for gallery-dl (`tests/fake_gallery_dl.py`, same outputs as the real Instagram and TikTok extractors), and the real MCP server over stdio.
 
 ```
 src/social_video_mcp/
@@ -17,6 +17,9 @@ src/social_video_mcp/
   playlists.py     lists, link lists, notebook
   transcribe.py    subtitles, local Whisper (GPU -> CPU fallback)
   frames.py        ffprobe and key frames
+  gallery.py       gallery-dl, run as a separate program
+  posts.py         photo posts and carousels
+  profiles.py      whole profiles and their statistics
   config.py        environment variables
   utils.py         formatting, languages, platforms
 src/yt_dlp_plugins/extractor/

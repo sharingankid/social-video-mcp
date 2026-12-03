@@ -20,6 +20,8 @@ from mcp.client.stdio import StdioServerParameters
 
 VIDEO_ID = "7300000000000000001"
 ALL_TOOLS = {
+    "post_analyze",
+    "profile_analyze",
     "video_analyze", "video_info", "video_transcribe", "playlists",
     "playlist_save", "playlist_remove", "playlist_read", "playlist_analyze", "accounts",
 }
@@ -62,7 +64,7 @@ def test_lists_tools_and_prompt(tmp_path: Path):
             assert tools["playlist_analyze"].input_schema["properties"]["limit"]["maximum"] == 10
 
             prompts = (await client.list_prompts()).prompts
-            assert sorted(p.name for p in prompts) == ["playlist_summary", "video_summary"]
+            assert sorted(p.name for p in prompts) == ["playlist_summary", "profile_report", "video_summary"]
             got = await client.get_prompt("video_summary", {"link": "https://vm.tiktok.com/abc/", "focus": "the hook"})
             text = got.messages[0].content.text
             assert "video_analyze" in text and "https://vm.tiktok.com/abc/" in text and "the hook" in text
