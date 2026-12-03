@@ -149,6 +149,19 @@ def test_summarize():
     assert stats["duration_median"] == 40
 
 
+def test_instagram_user_fields():
+    from social_video_mcp.profiles import instagram_user
+
+    rest = {"category": "instagram", "count_followed": 0, "count_media": 0, "follower_count": 290,
+            "following_count": 387, "media_count": 3, "full_name": "K"}
+    web = {"edge_followed_by": {"count": 12}, "edge_follow": {"count": 4},
+           "edge_owner_to_timeline_media": {"count": 7}, "category_name": "Artist"}
+    assert instagram_user(rest) | {} == {**instagram_user(rest), "followers": 290, "following": 387, "posts_total": 3,
+                                         "category": None, "name": "K"}
+    assert (instagram_user(web)["followers"], instagram_user(web)["posts_total"], instagram_user(web)["category"]) == (12, 7, "Artist")
+    assert instagram_user({"count_followed": 0})["followers"] == 0  # a real zero stays zero
+
+
 def test_top_posts_without_numbers_takes_the_latest():
     profile = Profile("instagram", "me", "u", posts=[ProfilePost(f"u{i}", "photo") for i in range(4)])
     assert [p.url for p in top_posts(profile, 2)] == ["u0", "u1"]
