@@ -64,7 +64,7 @@ Private accounts are skipped (and not read again for 90 days). The score is a so
 
 - **One message per person**: a first sentence about something true and specific seen on their profile, the offer tied to their situation, one simple question, a line that makes saying no easy, and who you are. 300 to 600 characters, in the campaign's tone.
 - **Never invented**: no compliment on something it did not see, no fake shared acquaintance, never posing as a customer, no false urgency or fake discount.
-- **No templates**: a message more than 85 % similar to another prospect's is refused.
+- **No templates**: a message sharing more than 75 % of its words, in the same order, with another prospect's is refused (names aside).
 - **Businesses only**: a trade, a shop, a creator selling a service. Private individuals and anyone who may be under 18 are skipped.
 - **No means no**: `prospect_update` with `do_not_contact` deletes everything about them except their handle, so they are never proposed again.
 - **You send, by hand, a few a day.** Instagram and TikTok restrict accounts that send many similar messages to strangers.

@@ -120,6 +120,11 @@ def test_drafts_must_be_personal(tmp_path):
     assert lu.status == "drafted"
     with pytest.raises(pros.ProspectError, match="same as the one prepared for @nails_lu"):
         store.save_draft(ines, template.format("Inès"))  # only the name differs: a template
+    reworded = ("Coucou Inès, ton travail est top ! Je fais des sites pour les prothésistes ongulaires de Toulouse, "
+                "avec la réservation intégrée. Ça te dit d'en parler ? Si ce n'est pas le moment, dis-le moi et je ne "
+                "te recontacte pas.")
+    with pytest.raises(pros.ProspectError, match="same as the one prepared for @nails_lu"):
+        store.save_draft(ines, reworded)  # a few words changed: still the template
     store.save_draft(ines, "Bonjour Inès, ton site ines-ongles.fr est déjà en ligne : je m'occupe aussi de la "
                            "visibilité Google des onglerie toulousaines. Est-ce que ça t'intéresse qu'on regarde "
                            "ensemble ce qu'il donne sur mobile ? Sinon, aucun souci, je ne te relance pas.")
