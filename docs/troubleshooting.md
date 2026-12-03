@@ -23,6 +23,12 @@ uv run social-video-mcp --test "<link>" --account <name>   # reads the link the 
 - **NVIDIA GPU, `libcudnn` / `libcublas` error**: the server falls back to CPU by itself. For the GPU, install cuDNN 9 and cuBLAS 12, or force `SOCIAL_VIDEO_MCP_WHISPER_DEVICE=cpu`.
 - **Too slow**: `SOCIAL_VIDEO_MCP_WHISPER_MODEL=base`.
 
+## Direct messages
+
+- **"The browser could not start"**: `.venv/bin/playwright install chromium`, plus `sudo .venv/bin/playwright install-deps chromium` if libraries are missing.
+- **"logged out" or "security check"**: log in again (or confirm it's you) in your browser, export the cookies again, re-add the account.
+- **No "Message" button**: the person does not accept messages from this account (TikTok often requires following each other), or the site changed its page. Check the screenshot named in the error, or watch with `--message-check … --headed`.
+
 ## Cache
 
 `rm -rf ~/.cache/social-video-mcp` clears videos and frames. Accounts and the notebook are not touched.

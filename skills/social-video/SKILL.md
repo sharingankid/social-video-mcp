@@ -1,6 +1,6 @@
 ---
 name: social-video
-description: Summarizes, breaks down and compares TikTok, Instagram and YouTube videos and playlists with the social-video MCP server, across several accounts. Use it whenever the user gives a link to a video, reel, Short, collection or playlist, or mentions "my collection", "my saved posts", "my favorites" or "my playlist".
+description: Summarizes, breaks down and compares TikTok, Instagram and YouTube videos and playlists with the social-video MCP server, across several accounts, and sends confirmed Instagram or TikTok direct messages when that option is enabled. Use it whenever the user gives a link to a video, reel, Short, collection or playlist, mentions "my collection", "my saved posts", "my favorites" or "my playlist", or asks to message someone on Instagram or TikTok.
 ---
 
 # Social video: TikTok, Instagram, YouTube
@@ -23,6 +23,7 @@ Write your answer in the user's language, whatever the language of the video or 
 | Summarize a list | `playlist_read`, then `playlist_analyze` in batches of 5 |
 | Keep a list under a name | `playlist_save` |
 | Know which accounts exist | `accounts` |
+| Send a direct message on Instagram or TikTok | `message_send` (only if enabled, see below) |
 
 Playlist names match without case or accents, and part of the name is enough. Try the name as the user said it before asking for a link.
 
@@ -77,6 +78,25 @@ Guardrails:
 - **Comparing performance**: account for age. A two-month-old video has had more time to gather views than a two-day-old one. Compare rates (engagement, saves per view) rather than raw views, and say so when the sample is small.
 - **Music only**: if the transcript is empty, rely on the description and the frames, and say so.
 
+## Direct messages
+
+`message_send` exists only when the user enabled messages on their computer (`SOCIAL_VIDEO_MCP_MESSAGING=1`). If the tool is missing, say that messages are off and point to `docs/messaging.md` in the repository; do not send messages some other way, for example through a browser.
+
+It sends ONE message, to ONE person, from one saved account. The rules:
+
+1. **Only a message the user asked for.** The user names the person and what to say. If you write the wording yourself (from a video summary, say), show it and let the user approve or edit it before calling the tool.
+2. **The account.** Leave `account` empty to use the platform's default account. If the server answers that several accounts exist, ask which one sends the message.
+3. **Not sure the conversation opens?** Call with `dry_run=true` first: it checks the recipient and the message box without sending anything.
+4. **Confirmation.** In Claude Code, a dialog shows the user the account, the recipient and the text; only their tick sends it. Without a dialog, the first call returns "NOT SENT YET", a preview and a 6-digit code: show the preview to the user word for word, ask, and only after an explicit yes call again with the same parameters and `confirmation` set to that code. Never pass a code the user has not approved, never reuse one, and if the user changes the text or the recipient, call again without a code to get a new preview.
+5. **After sending**, report what the tool says. "Sent, but not seen in the conversation" means the user should check in the app. "Outcome unknown" means: do not resend; ask the user to look at the conversation first.
+
+Refuse, and say why:
+- the same message to several people, a list of usernames, or "message everyone who…": one person per message, and no copy-paste campaigns (the server refuses identical texts to more than 3 people a day anyway);
+- unsolicited promotional or prospecting messages to strangers, and anything that impersonates someone or pressures the recipient;
+- getting around a limit the server reports (daily cap, delay between messages): tell the user the limit instead.
+
+The limits exist because Instagram and TikTok restrict accounts that send many similar messages, and automated sending is against their terms of service: remind the user of this risk the first time they use messages.
+
 ## What the server does not do
 
-It reads; it does not publish: no upload, no comment, no message. To publish or schedule posts, point to the connectors made for that if the user has them (vidIQ, Metricool). Photo posts (carousels) are not supported.
+It does not publish: no upload, no comment, no like. Its only outgoing action is the confirmed direct message above, when enabled. To publish or schedule posts, point to the connectors made for that if the user has them (vidIQ, Metricool). Photo posts (carousels) are not supported.

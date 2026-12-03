@@ -1,7 +1,7 @@
 [project]
 name = "social-video-mcp"
-version = "1.1.2"
-description = "MCP server to summarize TikTok, Instagram and YouTube videos and playlists: metadata, local Whisper transcripts, key frames, multiple accounts."
+version = "2.0.0"
+description = "MCP server to summarize TikTok, Instagram and YouTube videos and playlists (metadata, local Whisper transcripts, key frames, multiple accounts), with optional, guarded direct messages on Instagram and TikTok."
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11"
@@ -13,6 +13,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+messaging = ["playwright>=1.55"]
 dev = ["pytest>=8"]
 
 [project.scripts]

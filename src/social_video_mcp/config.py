@@ -28,6 +28,18 @@ def _default_config_dir() -> Path:
     return Path(base) / APP
 
 
+def _env_bool(name: str, default: bool) -> bool:
+    value = os.environ.get(ENV + name)
+    if value is None or not value.strip():
+        return default
+    return value.strip().lower() in ("1", "true", "yes", "on", "oui")
+
+
+# Messaging guardrails that no setting can loosen.
+MESSAGING_HARD_DAILY_MAX = 50
+MESSAGING_MIN_INTERVAL_FLOOR = 10
+
+
 @dataclass(frozen=True)
 class Settings:
     cache_dir: Path
@@ -38,6 +50,14 @@ class Settings:
     whisper_max_minutes: int
     frame_width: int
     config_dir: Path
+    # Messaging (version 2): off unless SOCIAL_VIDEO_MCP_MESSAGING=1.
+    messaging_enabled: bool = False
+    messaging_daily_limit: int = 20  # per account and per platform, over 24 hours
+    messaging_min_interval: int = 30  # seconds between two messages from the same account
+    messaging_confirm: str = "auto"  # auto = dialog when the client has one, else a confirmation code; token = always the code
+    browser_headless: bool = True
+    browser_channel: str = ""  # "" = Playwright's Chromium; "chrome" / "msedge" = an installed browser
+    browser_timeout: int = 30  # seconds, per page step
 
     @property
     def accounts_dir(self) -> Path:
@@ -68,4 +88,16 @@ class Settings:
             whisper_max_minutes=_env_int("WHISPER_MAX_MINUTES", 30),
             frame_width=max(128, min(_env_int("FRAME_WIDTH", 512), 1280)),
             config_dir=Path(config).expanduser() if config else _default_config_dir(),
+            messaging_enabled=_env_bool("MESSAGING", False),
+            messaging_daily_limit=max(1, min(_env_int("MESSAGING_DAILY_LIMIT", 20), MESSAGING_HARD_DAILY_MAX)),
+            messaging_min_interval=max(MESSAGING_MIN_INTERVAL_FLOOR, _env_int("MESSAGING_MIN_INTERVAL", 30)),
+            messaging_confirm="token" if os.environ.get(ENV + "MESSAGING_CONFIRM", "").strip().lower() == "token" else "auto",
+            browser_headless=_env_bool("BROWSER_HEADLESS", True),
+            browser_channel=os.environ.get(ENV + "BROWSER_CHANNEL", "").strip(),
+            browser_timeout=max(10, min(_env_int("BROWSER_TIMEOUT", 30), 120)),
         )
+
+    @property
+    def messages_log(self) -> Path:
+        """One JSON line per message sent: who, when, a fingerprint of the text (never the text itself)."""
+        return self.config_dir / "messages.jsonl"

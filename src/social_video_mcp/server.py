@@ -7,6 +7,7 @@ transcripts and key frames, and Claude writes the summary.
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import logging
 import os
 import sys
@@ -14,13 +15,20 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 
 import anyio.to_thread
+from mcp.server.elicitation import (
+    AcceptedElicitation,
+    CancelledElicitation,
+    DeclinedElicitation,
+)
 from mcp.server.mcpserver import Context, Image, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp.server.mcpserver.resolve import Elicit, Resolve
 from mcp_types import ToolAnnotations
-from pydantic import Field
+from pydantic import BaseModel, Field
 
 from . import __version__
 from .accounts import (
+    Account,
     AccountError,
     account_hint,
     add_account,
@@ -32,6 +40,15 @@ from .accounts import (
 from .config import ENV, Settings
 from .fetch import FetchError, Media, fetch_info, get_media, is_url
 from .frames import MediaToolError, extract_frames, frame_times, probe
+from .messaging import (
+    MESSAGING_PLATFORMS,
+    MessagingError,
+    Recipient,
+    check_text,
+    parse_recipient,
+)
+from .messaging.errors import MaybeSentError, NotSentError
+from .messaging.guard import MessageGuard
 from .playlists import (
     LINK_LIST,
     PlaylistError,
@@ -71,6 +88,7 @@ log = logging.getLogger("social_video_mcp")
 SETTINGS = Settings.from_env()
 WHISPER = WhisperTranscriber(SETTINGS)
 STORE = PlaylistStore(SETTINGS.playlists_file)
+GUARD = MessageGuard(SETTINGS)
 
 MAX_PLAYLIST_FRAMES = 12  # across all videos, to stay under the clients' output limit
 PLAYLIST_TRANSCRIPT_CHARS = 3_000  # per video, when analyzing a playlist
@@ -100,10 +118,20 @@ transcript is empty (music only), rely on the description and the frames. The fi
 can take a minute or two.
 """
 
+MESSAGING_INSTRUCTIONS = """
+Messages (enabled on this computer): `message_send` sends ONE direct message on Instagram or TikTok, from a
+saved account, to ONE person. Only send a message the user asked for, with the recipient and wording they
+approved. Every message is confirmed by the user before it leaves: a dialog when the client has one,
+otherwise a 6-digit code returned with a preview, which you may only pass back after showing the preview
+and getting an explicit yes. Never send the same text to a list of people, never send unsolicited or
+promotional messages to strangers, and never retry a message whose outcome is unknown. `dry_run=true`
+checks that a conversation can be opened, without sending anything.
+"""
+
 mcp = MCPServer(
     "social-video",
     title="Social video — TikTok, Instagram, YouTube",
-    instructions=INSTRUCTIONS,
+    instructions=INSTRUCTIONS + (MESSAGING_INSTRUCTIONS if SETTINGS.messaging_enabled else ""),
     version=__version__,
 )
 
@@ -520,6 +548,14 @@ def render_accounts() -> str:
         lines.append(f"- {PLATFORM_LABELS[platform]}: {', '.join(parts)}")
         if not sole and not any(a.is_default for a in mine):
             lines.append("  No default account: set the `account` parameter for private content.")
+    if SETTINGS.messaging_enabled:
+        limit = SETTINGS.messaging_daily_limit
+        usage = [
+            f"{a.name} ({PLATFORM_LABELS[a.platform]}) {GUARD.sent_today(a.platform, a.name)}/{limit}"
+            for a in saved
+            if a.platform in MESSAGING_PLATFORMS
+        ]
+        lines.append(f"\nMessages: enabled. Sent in the last 24 hours: {', '.join(usage) or 'no Instagram or TikTok account'}.")
     lines += [
         "",
         "Accounts are only for private content; public videos are read without an account.",
@@ -717,6 +753,184 @@ async def playlist_analyze(
     return content
 
 
+# --------------------------------------------------------------------------- tools: messages (opt-in)
+
+
+class SendConfirmation(BaseModel):
+    send: bool = Field(default=False, title="Send this message", description="Check to send it now, from your account.")
+
+
+class NoDialog(BaseModel):
+    """The confirmation goes through a code instead of a dialog (client without dialogs, dry run, token mode)."""
+
+    reason: str
+
+
+def _sender_account(platform: str, name: str | None) -> Account:
+    label = PLATFORM_LABELS[platform]
+    try:
+        account = resolve_account(SETTINGS, platform, name)
+    except AccountError as exc:
+        raise ToolError(str(exc)) from exc
+    if account is None:
+        saved = list_accounts(SETTINGS, platform)
+        if not saved:
+            raise ToolError(
+                f"No {label} account is saved: a message is always sent from a saved account. The user adds one "
+                f"in their terminal: `social-video-mcp --add-account {platform} NAME FILE --delete-export`."
+            )
+        raise ToolError(
+            f"Several {label} accounts are saved ({', '.join(a.name for a in saved)}): ask the user which one sends "
+            "the message, then set the `account` parameter."
+        )
+    if not account.has_session:
+        raise ToolError(f'The {label} account "{account.name}" has no session in its cookies: the user has to export them again.')
+    return account
+
+
+def _prepare_message(
+    platform: str, to: str, text: str, account: str | None, *, check_limits: bool
+) -> tuple[Recipient, str, Account]:
+    try:
+        recipient = parse_recipient(platform, to)
+        body = check_text(text)
+    except MessagingError as exc:
+        raise ToolError(f"Not sent: {exc}") from exc
+    sender = _sender_account(recipient.platform, account or None)
+    if check_limits:
+        try:
+            GUARD.check(recipient.platform, sender.name, recipient, body)
+        except NotSentError as exc:
+            raise ToolError(f"Not sent: {exc}") from exc
+    return recipient, body, sender
+
+
+def _confirm_text(recipient: Recipient, body: str, sender: Account) -> str:
+    label = PLATFORM_LABELS[recipient.platform]
+    count, limit = GUARD.sent_today(recipient.platform, sender.name), SETTINGS.messaging_daily_limit
+    return (
+        f'Send this {label} direct message from your account "{sender.name}" to {recipient.label}?\n\n'
+        f"{body}\n\n"
+        f"It will really be sent. ({count}/{limit} sent from this account in the last 24 hours.)"
+    )
+
+
+def _ask_before_sending(
+    platform: str,
+    to: str,
+    text: str,
+    ctx: Context,
+    account: str = "",
+    dry_run: bool = False,
+) -> Elicit[SendConfirmation] | NoDialog:
+    """Runs before the tool: checks the message, then asks the user in a dialog when the client can show one."""
+    if dry_run:
+        return NoDialog(reason="dry run")
+    recipient, body, sender = _prepare_message(platform, to, text, account, check_limits=True)
+    if SETTINGS.messaging_confirm == "token":
+        return NoDialog(reason="token mode")
+    capabilities = ctx.client_capabilities
+    if capabilities is None or capabilities.elicitation is None:
+        return NoDialog(reason="no dialog in this client")
+    return Elicit(_confirm_text(recipient, body, sender), SendConfirmation)
+
+
+async def message_send(
+    platform: Annotated[Literal["instagram", "tiktok"], Field(description="instagram or tiktok.")],
+    to: Annotated[
+        str,
+        Field(description="ONE recipient: a username (@name), a profile link, or an Instagram conversation link "
+                          "(instagram.com/direct/t/…)."),
+    ],
+    text: Annotated[str, Field(description="The message, exactly as the user approved it (1000 characters at most).")],
+    decision: Annotated[
+        AcceptedElicitation[SendConfirmation] | DeclinedElicitation | CancelledElicitation,
+        Resolve(_ask_before_sending),
+    ],
+    account: Annotated[
+        str, Field(description="Saved account that sends the message (see the accounts tool). Empty = the default one.")
+    ] = "",
+    dry_run: Annotated[
+        bool, Field(description="true = only check that the conversation opens and has a message box; nothing is sent.")
+    ] = False,
+    confirmation: Annotated[
+        str,
+        Field(description="Only when a previous call returned a 6-digit confirmation code AND the user explicitly "
+                          "approved that exact preview. Never invent it, never reuse it."),
+    ] = "",
+) -> str:
+    """Sends one direct message on Instagram or TikTok from one of the user's saved accounts, to one person.
+    Only for a message the user asked to send, with the recipient and text they approved. The user confirms
+    every message before it is sent; limits apply (daily cap, delay between messages, no identical text to
+    many people)."""
+    from .messaging.sender import account_cookies, deliver
+
+    recipient, body, sender = _prepare_message(platform, to, text, account, check_limits=not dry_run)
+    label = PLATFORM_LABELS[recipient.platform]
+    try:
+        cookies = await anyio.to_thread.run_sync(account_cookies, recipient.platform, sender.path)
+    except MessagingError as exc:
+        raise ToolError(f'Not sent: {exc} (account "{sender.name}")') from exc
+
+    if dry_run:
+        try:
+            outcome = await deliver(SETTINGS, recipient, body, cookies, dry_run=True)
+        except MessagingError as exc:
+            raise ToolError(f"Dry run failed (nothing was sent): {exc}") from exc
+        return f'Dry run, nothing sent. {label}, account "{sender.name}": {outcome.note}'
+
+    if isinstance(decision, (DeclinedElicitation, CancelledElicitation)):
+        return "Not sent: the user declined in the confirmation dialog."
+    choice = decision.data
+    if isinstance(choice, SendConfirmation):
+        if not choice.send:
+            return 'Not sent: "Send this message" was not checked in the confirmation dialog.'
+    elif not confirmation.strip():
+        code = GUARD.issue_token(recipient.platform, sender.name, recipient, body)
+        return (
+            "NOT SENT YET. Show the user this preview, word for word, and ask whether to send it:\n\n"
+            f"{_confirm_text(recipient, body, sender)}\n\n"
+            f"Only if they explicitly say yes, call message_send again with the same platform, to, text and account, "
+            f'plus confirmation="{code}" (valid 10 minutes, single use). If they change anything, call again '
+            "without the code to get a new preview."
+        )
+    elif not GUARD.redeem(confirmation, recipient.platform, sender.name, recipient, body):
+        raise ToolError(
+            "Not sent: this confirmation code is invalid, expired, already used, or was issued for a different "
+            "message (recipient, account or text changed). Call again without `confirmation` for a new preview, "
+            "and ask the user again."
+        )
+
+    try:  # the dialog may have stayed open a while: check the limits again
+        GUARD.check(recipient.platform, sender.name, recipient, body)
+    except NotSentError as exc:
+        raise ToolError(f"Not sent: {exc}") from exc
+    try:
+        outcome = await deliver(SETTINGS, recipient, body, cookies)
+    except MaybeSentError as exc:
+        await anyio.to_thread.run_sync(GUARD.record, recipient.platform, sender.name, recipient, body, "maybe")
+        raise ToolError(f"Outcome unknown, do NOT resend automatically: {exc}") from exc
+    except MessagingError as exc:
+        raise ToolError(f"Not sent: {exc}") from exc
+    await anyio.to_thread.run_sync(GUARD.record, recipient.platform, sender.name, recipient, body, outcome.status)
+    count = GUARD.sent_today(recipient.platform, sender.name)
+    where = f'{label} message from "{sender.name}" to {recipient.label}'
+    if outcome.status == "unconfirmed":
+        return (
+            f"{where}: sent (the message box emptied), but the message did not show up in the conversation to "
+            f"confirm it. Ask the user to check before sending anything else. ({count}/{SETTINGS.messaging_daily_limit} today)"
+        )
+    return f"{where}: sent. ({count}/{SETTINGS.messaging_daily_limit} sent from this account in the last 24 hours)"
+
+
+if SETTINGS.messaging_enabled:
+    mcp.tool(
+        title="Send a direct message",
+        annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True),
+        structured_output=False,
+    )(message_send)
+
+
 # --------------------------------------------------------------------------- prompts
 
 
@@ -828,8 +1042,102 @@ def run_check() -> int:
         print(f"  local model     {path}")
     except Exception:  # noqa: BLE001
         print("  local model     not downloaded yet (it will be on first use, or with --download-model)")
+    ok &= _check_messaging()
     print("OK" if ok else "Something is missing (see MISSING above).")
     return 0 if ok else 1
+
+
+def _check_messaging() -> bool:
+    from importlib.metadata import PackageNotFoundError, version
+
+    import anyio as _anyio
+
+    state = "enabled" if SETTINGS.messaging_enabled else f"disabled (set {ENV}MESSAGING=1 to enable)"
+    print(f"  messages        {state}")
+    try:
+        pw = version("playwright")
+    except PackageNotFoundError:
+        if SETTINGS.messaging_enabled:
+            print("  playwright      MISSING — uv sync --extra messaging, then .venv/bin/playwright install chromium")
+            return False
+        print("  playwright      not installed (only needed for messages)")
+        return True
+    print(f"  playwright      {pw}")
+    from .messaging.browser import browser_check
+
+    try:
+        print(f"  browser         {_anyio.run(browser_check, SETTINGS)}"
+              f"{'' if SETTINGS.browser_headless else ' (visible window)'}")
+    except MessagingError as exc:
+        print(f"  browser         MISSING — {exc}")
+        return not SETTINGS.messaging_enabled
+    print(f"  limits          {SETTINGS.messaging_daily_limit}/day per account, "
+          f"{SETTINGS.messaging_min_interval} s between messages, confirmation: {SETTINGS.messaging_confirm}")
+    return True
+
+
+def run_message_login(platform: str, account: str | None) -> int:
+    """--message-login: opens the messages page with the account's cookies; no conversation is opened."""
+    from .messaging.sender import account_cookies, check_session
+
+    platform = platform.strip().lower()
+    if platform not in MESSAGING_PLATFORMS:
+        print("FAILED: messages exist for instagram and tiktok only.")
+        return 1
+    try:
+        sender = _sender_account(platform, account)
+        cookies = account_cookies(platform, sender.path)
+    except (ToolError, MessagingError) as exc:
+        print(f"FAILED: {exc}")
+        return 1
+    print(f'Opening the {PLATFORM_LABELS[platform]} messages page as "{sender.name}" (no conversation is opened)…')
+    try:
+        outcome = anyio.run(lambda: check_session(SETTINGS, platform, cookies))
+    except MessagingError as exc:
+        print(f"FAILED: {exc}")
+        return 1
+    print(f"OK — {outcome.note}")
+    return 0
+
+
+def run_message(platform: str, to: str, text: str | None, account: str | None) -> int:
+    """--message-check (text None: nothing is sent) and --send-message (asks y/N in the terminal)."""
+    from .messaging.sender import account_cookies, deliver
+
+    dry_run = text is None
+    try:
+        recipient, body, sender = _prepare_message(platform, to, text or "dry run", account, check_limits=not dry_run)
+        cookies = account_cookies(recipient.platform, sender.path)
+    except (ToolError, MessagingError) as exc:
+        print(f"FAILED: {exc}")
+        return 1
+    label = PLATFORM_LABELS[recipient.platform]
+    if dry_run:
+        print(f'Checking the {label} conversation with {recipient.label} (account "{sender.name}"); nothing will be sent…')
+    else:
+        print(_confirm_text(recipient, body, sender))
+        try:
+            answer = input("\nSend it? [y/N] ").strip().lower()
+        except EOFError:
+            answer = ""
+        if answer not in ("y", "yes", "o", "oui"):
+            print("Not sent.")
+            return 1
+    try:
+        outcome = anyio.run(lambda: deliver(SETTINGS, recipient, body, cookies, dry_run=dry_run))
+    except MaybeSentError as exc:
+        GUARD.record(recipient.platform, sender.name, recipient, body, "maybe")
+        print(f"OUTCOME UNKNOWN: {exc}")
+        return 1
+    except MessagingError as exc:
+        print(f"FAILED: {exc}")
+        return 1
+    if dry_run:
+        print(f"OK — {outcome.note}")
+        return 0
+    GUARD.record(recipient.platform, sender.name, recipient, body, outcome.status)
+    print("Sent." if outcome.status == "sent" else "Sent, but not seen in the conversation: check it in the app.")
+    return 0
 
 
 def run_test(link: str, account: str | None) -> int:
@@ -865,7 +1173,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--version", action="version", version=f"social-video-mcp {__version__}")
     parser.add_argument("--check", action="store_true", help="check the installation, then exit")
     parser.add_argument("--test", metavar="LINK", help="read a link (video or list) the way Claude would, then exit")
-    parser.add_argument("--account", metavar="NAME", help="with --test: account to use")
+    parser.add_argument("--account", metavar="NAME", help="with --test, --message-check or --send-message: account to use")
     parser.add_argument("--accounts", action="store_true", help="list the saved accounts, then exit")
     parser.add_argument(
         "--add-account", nargs=3, metavar=("PLATFORM", "NAME", "FILE"),
@@ -875,7 +1183,24 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--default-account", nargs=2, metavar=("PLATFORM", "NAME"), help="choose the default account of a platform")
     parser.add_argument("--remove-account", nargs=2, metavar=("PLATFORM", "NAME"), help="delete the cookies of this account")
     parser.add_argument("--download-model", action="store_true", help="download the Whisper model ahead of time, then exit")
+    parser.add_argument(
+        "--message-login", metavar="PLATFORM",
+        help="open the Instagram or TikTok messages page with the account's cookies (no conversation); sends nothing",
+    )
+    parser.add_argument(
+        "--message-check", nargs=2, metavar=("PLATFORM", "TO"),
+        help="open the Instagram or TikTok conversation with this person and look for the message box; sends nothing",
+    )
+    parser.add_argument(
+        "--send-message", nargs=3, metavar=("PLATFORM", "TO", "TEXT"),
+        help="send one direct message after a y/N confirmation in the terminal (same limits as for Claude)",
+    )
+    parser.add_argument("--headed", action="store_true", help="with --message-login, --message-check or --send-message: show the browser window")
     args = parser.parse_args(argv)
+
+    global SETTINGS
+    if args.headed:
+        SETTINGS = dataclasses.replace(SETTINGS, browser_headless=False)
 
     try:
         if args.add_account:
@@ -903,6 +1228,12 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(run_check())
     if args.test:
         sys.exit(run_test(args.test, args.account))
+    if args.message_login:
+        sys.exit(run_message_login(args.message_login, args.account))
+    if args.message_check:
+        sys.exit(run_message(*args.message_check, None, args.account))
+    if args.send_message:
+        sys.exit(run_message(*args.send_message, args.account))
     if args.download_model:
         from faster_whisper.utils import download_model
 

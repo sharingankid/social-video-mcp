@@ -2,7 +2,7 @@
 
 [← Back to the README](../README.md)
 
-Public videos are read without an account. An account is only needed for private content: private collections, restricted videos, private YouTube playlists.
+Public videos are read without an account. An account is only needed for private content: private collections, restricted videos, private YouTube playlists. Direct messages are also sent from a saved account.
 
 An account is a cookie export (Netscape format), stored per platform and per name:
 

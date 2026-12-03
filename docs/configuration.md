@@ -15,6 +15,13 @@ All optional, read from environment variables.
 | `SOCIAL_VIDEO_MCP_CACHE_MAX_MB` | `3000` | Oldest videos are deleted above this |
 | `SOCIAL_VIDEO_MCP_CONFIG_DIR` | `~/.config/social-video-mcp` | Accounts and playlist notebook |
 | `SOCIAL_VIDEO_MCP_LOG_LEVEL` | `INFO` | `DEBUG` for everything (on stderr) |
+| `SOCIAL_VIDEO_MCP_MESSAGING` | `0` | `1` adds the `message_send` tool |
+| `SOCIAL_VIDEO_MCP_MESSAGING_DAILY_LIMIT` | `20` | Messages per account and platform over 24 h (1 to 50) |
+| `SOCIAL_VIDEO_MCP_MESSAGING_MIN_INTERVAL` | `30` | Seconds between two messages from one account (10 at least) |
+| `SOCIAL_VIDEO_MCP_MESSAGING_CONFIRM` | `auto` | `auto` = dialog when the client has one, else a code; `token` = always a code |
+| `SOCIAL_VIDEO_MCP_BROWSER_HEADLESS` | `1` | `0` shows the browser window (WSLg) |
+| `SOCIAL_VIDEO_MCP_BROWSER_CHANNEL` | | `chrome` or `msedge` instead of Playwright's Chromium |
+| `SOCIAL_VIDEO_MCP_BROWSER_TIMEOUT` | `30` | Seconds per page step (10 to 120) |
 
 With Claude Code, set them in the server's `env`:
 
