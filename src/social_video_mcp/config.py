@@ -59,6 +59,7 @@ class Settings:
     browser_headless: bool = True
     browser_channel: str = ""  # "" = Playwright's Chromium; "chrome" / "msedge" = an installed browser
     browser_timeout: int = 30  # seconds, per page step
+    prospects_enabled: bool = False  # prospect research: off unless SOCIAL_VIDEO_MCP_PROSPECTS=1
 
     @property
     def accounts_dir(self) -> Path:
@@ -98,6 +99,7 @@ class Settings:
             browser_headless=_env_bool("BROWSER_HEADLESS", True),
             browser_channel=os.environ.get(ENV + "BROWSER_CHANNEL", "").strip(),
             browser_timeout=max(10, min(_env_int("BROWSER_TIMEOUT", 30), 120)),
+            prospects_enabled=_env_bool("PROSPECTS", False),
         )
 
     @property

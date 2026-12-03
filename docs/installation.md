@@ -36,7 +36,7 @@ mkdir -p ~/.claude/skills && cp -r ~/social-video-mcp/skills/social-video ~/.cla
 
 Restart Claude Code. The skill triggers when you give a video link or mention a playlist.
 
-In the Claude app, upload [`social-video-skill-v2.1.1.zip`](https://github.com/sharingankid/social-video-mcp/releases/download/v2.1.1/social-video-skill-v2.1.1.zip) (from the release) in **Customize > Skills** > **+** > **Create skill** > **Upload a skill**. It needs the MCP server to be connected to that app.
+In the Claude app, upload [`social-video-skill-v2.2.0.zip`](https://github.com/sharingankid/social-video-mcp/releases/download/v2.2.0/social-video-skill-v2.2.0.zip) (from the release) in **Customize > Skills** > **+** > **Create skill** > **Upload a skill**. It needs the MCP server to be connected to that app.
 
 ## Claude desktop app (Windows, server in WSL)
 

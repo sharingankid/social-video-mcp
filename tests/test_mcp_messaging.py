@@ -230,3 +230,31 @@ def test_several_accounts(tmp_path, sites):
     assert len(seen) == 1 and 'from your account "pro_account" (not “le_test”)' in seen[0]
     assert "1/50 from all your Instagram accounts" not in seen[0] and "0/50 from all your Instagram accounts" in seen[0]
     assert sites.sent == [("instagram", "thr_marie.d", "Coucou")]
+
+
+def test_prospects_are_not_messaged_from_here(tmp_path, sites):
+    """Prospect messages are sent by the user, by hand: message_send refuses them before any dialog."""
+    from social_video_mcp import prospects as pros
+
+    _setup(tmp_path)
+    store = pros.ProspectStore(make_settings(tmp_path))
+    for handle, status in (("lu_nails", "drafted"), ("ines_nails", "replied")):
+        p = store.upsert(pros.Prospect(platform="instagram", handle=handle, campaign="c",
+                                       url=f"https://www.instagram.com/{handle}/"))
+        p.status = status
+    store.do_not_contact["instagram:no_thanks"] = 1.0
+    store.save()
+    seen: list[str] = []
+
+    async def go():
+        async with Client(_params(tmp_path, sites), elicitation_callback=_answer("accept", True, seen)) as client:
+            res = await client.call_tool("message_send", {"platform": "instagram", "to": "@LU_NAILS", "text": "Salut"})
+            assert res.is_error and "is in the prospect list (drafted)" in _text(res)
+            res = await client.call_tool("message_send", {"platform": "instagram", "to": "no_thanks", "text": "Salut"})
+            assert res.is_error and "asked not to be contacted" in _text(res)
+            res = await client.call_tool("message_send", {"platform": "instagram", "to": "ines_nails", "text": "Merci !",
+                                                          "dry_run": True})
+            assert not res.is_error, _text(res)  # she answered: a conversation, not prospecting
+
+    anyio.run(go)
+    assert seen == [] and _log(tmp_path) == []
