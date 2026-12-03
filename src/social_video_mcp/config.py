@@ -35,7 +35,7 @@ def _env_bool(name: str, default: bool) -> bool:
     return value.strip().lower() in ("1", "true", "yes", "on", "oui")
 
 
-# Messaging guardrails that no setting can loosen.
+# Messaging guardrails that no setting can loosen (per account, and all accounts of a platform together).
 MESSAGING_HARD_DAILY_MAX = 50
 MESSAGING_MIN_INTERVAL_FLOOR = 10
 
@@ -53,7 +53,8 @@ class Settings:
     # Messaging (version 2): off unless SOCIAL_VIDEO_MCP_MESSAGING=1.
     messaging_enabled: bool = False
     messaging_daily_limit: int = 20  # per account and per platform, over 24 hours
-    messaging_min_interval: int = 30  # seconds between two messages from the same account
+    messaging_total_limit: int = 50  # all accounts of a platform together, over 24 hours (50 at most)
+    messaging_min_interval: int = 30  # seconds between two messages on a platform, whatever the account
     messaging_confirm: str = "auto"  # auto = dialog when the client has one, else a confirmation code; token = always the code
     browser_headless: bool = True
     browser_channel: str = ""  # "" = Playwright's Chromium; "chrome" / "msedge" = an installed browser
@@ -90,6 +91,8 @@ class Settings:
             config_dir=Path(config).expanduser() if config else _default_config_dir(),
             messaging_enabled=_env_bool("MESSAGING", False),
             messaging_daily_limit=max(1, min(_env_int("MESSAGING_DAILY_LIMIT", 20), MESSAGING_HARD_DAILY_MAX)),
+            messaging_total_limit=max(1, min(_env_int("MESSAGING_TOTAL_DAILY_LIMIT", MESSAGING_HARD_DAILY_MAX),
+                                             MESSAGING_HARD_DAILY_MAX)),
             messaging_min_interval=max(MESSAGING_MIN_INTERVAL_FLOOR, _env_int("MESSAGING_MIN_INTERVAL", 30)),
             messaging_confirm="token" if os.environ.get(ENV + "MESSAGING_CONFIRM", "").strip().lower() == "token" else "auto",
             browser_headless=_env_bool("BROWSER_HEADLESS", True),

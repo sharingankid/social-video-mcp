@@ -37,6 +37,7 @@ A public video is read without an account: only pass the `account` parameter for
 2. Otherwise leave `account` empty: the server uses the account attached to the saved playlist, or the platform's default account.
 3. If the server answers that several accounts exist, call `accounts` and ask which one to use. Do not choose for the user: every read engages a real account.
 4. When you save a private playlist, set `account` so it is picked up automatically afterwards.
+5. The same goes for every tool, analysis included: "analyze this profile with my pro account" means `profile_analyze` with `account="pro"`. A private profile or post can only be read by an account that has access to it.
 
 Cookies never go through the conversation:
 - never ask the user to paste or send a cookie file, and if they send one, tell them to log out of the site to revoke the session, then export again;
@@ -108,7 +109,7 @@ Guardrails:
 It sends ONE message, to ONE person, from one saved account. The rules:
 
 1. **Only a message the user asked for.** The user names the person and what to say. If you write the wording yourself (from a video summary, say), show it and let the user approve or edit it before calling the tool.
-2. **The account.** Leave `account` empty to use the platform's default account. If the server answers that several accounts exist, ask which one sends the message.
+2. **The account.** Use the account the user names. Leave `account` empty only when they name none: the server then uses the platform's default account, or answers that several accounts exist, and then you ask which one sends the message. Never pick one yourself.
 3. **Not sure the conversation opens?** Call with `dry_run=true` first: it checks the recipient and the message box without sending anything.
 4. **Confirmation.** In Claude Code, a dialog shows the user the account, the recipient and the text; only their tick sends it. Without a dialog, the first call returns "NOT SENT YET", a preview and a 6-digit code: show the preview to the user word for word, ask, and only after an explicit yes call again with the same parameters and `confirmation` set to that code. Never pass a code the user has not approved, never reuse one, and if the user changes the text or the recipient, call again without a code to get a new preview.
 5. **After sending**, report what the tool says. "Sent, but not seen in the conversation" means the user should check in the app. "Outcome unknown" means: do not resend; ask the user to look at the conversation first.
@@ -116,7 +117,8 @@ It sends ONE message, to ONE person, from one saved account. The rules:
 Refuse, and say why:
 - the same message to several people, a list of usernames, or "message everyone who…": one person per message, and no copy-paste campaigns (the server refuses identical texts to more than 3 people a day anyway);
 - unsolicited promotional or prospecting messages to strangers, and anything that impersonates someone or pressures the recipient;
-- getting around a limit the server reports (daily cap, delay between messages): tell the user the limit instead.
+- getting around a limit the server reports (daily cap, delay between messages), including by switching to another of the user's accounts: the limits count all their accounts together. Tell the user the limit instead;
+- spreading messages over several accounts to reach more people.
 
 The limits exist because Instagram and TikTok restrict accounts that send many similar messages, and automated sending is against their terms of service: remind the user of this risk the first time they use messages.
 

@@ -158,6 +158,9 @@ otherwise a 6-digit code returned with a preview, which you may only pass back a
 and getting an explicit yes. Never send the same text to a list of people, never send unsolicited or
 promotional messages to strangers, and never retry a message whose outcome is unknown. `dry_run=true`
 checks that a conversation can be opened, without sending anything.
+Several accounts: the user may have several saved accounts on a platform. Use the one they name; if they
+name none and several exist, ask which one sends (the server refuses to guess). The limits count all the
+accounts of a platform together: never switch to another account to get around a limit.
 """
 
 mcp = MCPServer(
@@ -963,13 +966,19 @@ def render_accounts() -> str:
         if not sole and not any(a.is_default for a in mine):
             lines.append("  No default account: set the `account` parameter for private content.")
     if SETTINGS.messaging_enabled:
-        limit = SETTINGS.messaging_daily_limit
-        usage = [
-            f"{a.name} ({PLATFORM_LABELS[a.platform]}) {GUARD.sent_today(a.platform, a.name)}/{limit}"
-            for a in saved
-            if a.platform in MESSAGING_PLATFORMS
-        ]
-        lines.append(f"\nMessages: enabled. Sent in the last 24 hours: {', '.join(usage) or 'no Instagram or TikTok account'}.")
+        limit, total = SETTINGS.messaging_daily_limit, SETTINGS.messaging_total_limit
+        lines.append("\nMessages: enabled. Sent in the last 24 hours:")
+        for platform in MESSAGING_PLATFORMS:
+            mine = [a for a in saved if a.platform == platform]
+            if not mine:
+                continue
+            per = ", ".join(f"{a.name} {GUARD.sent_today(platform, a.name)}/{limit}" for a in mine)
+            together = f" — all together {GUARD.sent_today(platform)}/{total}" if len(mine) > 1 else ""
+            lines.append(f"- {PLATFORM_LABELS[platform]}: {per}{together}")
+        if not any(a.platform in MESSAGING_PLATFORMS for a in saved):
+            lines.append("- no Instagram or TikTok account saved")
+        lines.append("With several accounts on a platform, the user says which one sends each message; the limits "
+                     "count them together.")
     lines += [
         "",
         "Accounts are only for private content; public videos are read without an account.",
@@ -1225,13 +1234,25 @@ def _prepare_message(
     return recipient, body, sender
 
 
+def _usage(platform: str, account: str) -> str:
+    """'3/20 from this account, 5/50 from all your Instagram accounts' (the last part with several accounts)."""
+    mine = f"{GUARD.sent_today(platform, account)}/{SETTINGS.messaging_daily_limit} from this account"
+    if len(list_accounts(SETTINGS, platform)) > 1:
+        mine += (f", {GUARD.sent_today(platform)}/{SETTINGS.messaging_total_limit} from all your "
+                 f"{PLATFORM_LABELS[platform]} accounts")
+    return mine + " in the last 24 hours"
+
+
 def _confirm_text(recipient: Recipient, body: str, sender: Account) -> str:
     label = PLATFORM_LABELS[recipient.platform]
-    count, limit = GUARD.sent_today(recipient.platform, sender.name), SETTINGS.messaging_daily_limit
+    others = [a.name for a in list_accounts(SETTINGS, recipient.platform) if a.name != sender.name]
+    sent_by = f'your account "{sender.name}"'
+    if others:
+        sent_by += f" (not {', '.join(f'“{n}”' for n in others)})"
     return (
-        f'Send this {label} direct message from your account "{sender.name}" to {recipient.label}?\n\n'
+        f"Send this {label} direct message from {sent_by} to {recipient.label}?\n\n"
         f"{body}\n\n"
-        f"It will really be sent. ({count}/{limit} sent from this account in the last 24 hours.)"
+        f"It will really be sent. ({_usage(recipient.platform, sender.name)}.)"
     )
 
 
@@ -1268,7 +1289,9 @@ async def message_send(
         Resolve(_ask_before_sending),
     ],
     account: Annotated[
-        str, Field(description="Saved account that sends the message (see the accounts tool). Empty = the default one.")
+        str,
+        Field(description="Saved account that sends the message (see the accounts tool). Empty = the platform's default "
+                          "account; with several accounts and no default, ask the user which one."),
     ] = "",
     dry_run: Annotated[
         bool, Field(description="true = only check that the conversation opens and has a message box; nothing is sent.")
@@ -1333,14 +1356,13 @@ async def message_send(
     except MessagingError as exc:
         raise ToolError(f"Not sent: {exc}") from exc
     await anyio.to_thread.run_sync(GUARD.record, recipient.platform, sender.name, recipient, body, outcome.status)
-    count = GUARD.sent_today(recipient.platform, sender.name)
     where = f'{label} message from "{sender.name}" to {recipient.label}'
     if outcome.status == "unconfirmed":
         return (
             f"{where}: sent (the message box emptied), but the message did not show up in the conversation to "
-            f"confirm it. Ask the user to check before sending anything else. ({count}/{SETTINGS.messaging_daily_limit} today)"
+            f"confirm it. Ask the user to check before sending anything else. ({_usage(recipient.platform, sender.name)})"
         )
-    return f"{where}: sent. ({count}/{SETTINGS.messaging_daily_limit} sent from this account in the last 24 hours)"
+    return f"{where}: sent. ({_usage(recipient.platform, sender.name)})"
 
 
 if SETTINGS.messaging_enabled:
@@ -1515,33 +1537,47 @@ def _check_messaging() -> bool:
     except MessagingError as exc:
         print(f"  browser         MISSING — {exc}")
         return not SETTINGS.messaging_enabled
-    print(f"  limits          {SETTINGS.messaging_daily_limit}/day per account, "
-          f"{SETTINGS.messaging_min_interval} s between messages, confirmation: {SETTINGS.messaging_confirm}")
+    print(f"  limits          {SETTINGS.messaging_daily_limit}/day per account, {SETTINGS.messaging_total_limit}/day "
+          f"for all accounts of a platform, {SETTINGS.messaging_min_interval} s between messages, "
+          f"confirmation: {SETTINGS.messaging_confirm}")
     return True
 
 
 def run_message_login(platform: str, account: str | None) -> int:
-    """--message-login: opens the messages page with the account's cookies; no conversation is opened."""
+    """--message-login: opens the messages page with each account's cookies; no conversation is opened.
+    Without --account (or with --account all), every saved account of the platform is checked."""
     from .messaging.sender import account_cookies, check_session
 
     platform = platform.strip().lower()
     if platform not in MESSAGING_PLATFORMS:
         print("FAILED: messages exist for instagram and tiktok only.")
         return 1
-    try:
-        sender = _sender_account(platform, account)
-        cookies = account_cookies(platform, sender.path)
-    except (ToolError, MessagingError) as exc:
-        print(f"FAILED: {exc}")
-        return 1
-    print(f'Opening the {PLATFORM_LABELS[platform]} messages page as "{sender.name}" (no conversation is opened)…')
-    try:
-        outcome = anyio.run(lambda: check_session(SETTINGS, platform, cookies))
-    except MessagingError as exc:
-        print(f"FAILED: {exc}")
-        return 1
-    print(f"OK — {outcome.note}")
-    return 0
+    if account and account.lower() != "all":
+        try:
+            names = [_sender_account(platform, account).name]
+        except ToolError as exc:
+            print(f"FAILED: {exc}")
+            return 1
+    else:
+        names = [a.name for a in list_accounts(SETTINGS, platform)]
+        if not names:
+            print(f"FAILED: no {PLATFORM_LABELS[platform]} account is saved (--add-account {platform} NAME FILE).")
+            return 1
+    failures = 0
+    for name in names:
+        try:
+            sender = _sender_account(platform, name)
+            cookies = account_cookies(platform, sender.path)
+            print(f'Opening the {PLATFORM_LABELS[platform]} messages page as "{name}" (no conversation is opened)…')
+            outcome = anyio.run(check_session, SETTINGS, platform, cookies)
+        except (ToolError, MessagingError) as exc:
+            print(f'FAILED for "{name}": {exc}')
+            failures += 1
+            continue
+        print(f'OK for "{name}" — {outcome.note}')
+    if len(names) > 1:
+        print(f"{len(names) - failures}/{len(names)} {PLATFORM_LABELS[platform]} accounts ready for messages.")
+    return 1 if failures else 0
 
 
 def run_message(platform: str, to: str, text: str | None, account: str | None) -> int:
@@ -1659,7 +1695,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--download-model", action="store_true", help="download the Whisper model ahead of time, then exit")
     parser.add_argument(
         "--message-login", metavar="PLATFORM",
-        help="open the Instagram or TikTok messages page with the account's cookies (no conversation); sends nothing",
+        help="open the Instagram or TikTok messages page with each saved account (or --account NAME); sends nothing",
     )
     parser.add_argument(
         "--message-check", nargs=2, metavar=("PLATFORM", "TO"),

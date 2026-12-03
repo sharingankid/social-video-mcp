@@ -41,6 +41,20 @@ Which account is used:
 3. otherwise the platform's default account, or the only one;
 4. several accounts and no default: the server asks instead of guessing.
 
+## Several accounts
+
+Save as many accounts as you want per platform, each under its own name (your personal and your business Instagram, say), then pick one per request:
+
+> Analyze https://www.instagram.com/creator/ with my **pro** account.
+
+> Read my private "Ecom" collection with **second**.
+
+- Every reading tool takes an `account` parameter: `video_analyze`, `post_analyze`, `profile_analyze`, `playlist_read`, `playlist_analyze`, and the others.
+- A saved playlist remembers its account, so "summarize my Ecom playlist" uses the right one by itself.
+- Set a default per platform with `--default-account`, so that requests that name no account use it.
+- With several accounts and no default, the server asks instead of guessing.
+- **Direct messages** are sent from one account too, the one you name. The limits count all your accounts of a platform together: see [Direct messages](messaging.md#several-accounts).
+
 ## Cookie safety
 
 - **A cookie file is as good as a password.** Never paste it into a conversation, never commit it (`.gitignore` excludes `accounts/` and `*cookies*.txt`).

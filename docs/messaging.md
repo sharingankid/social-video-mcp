@@ -38,6 +38,18 @@ uv run social-video-mcp --send-message instagram @friend "See you tomorrow!"
 
 Add `--account NAME` to pick an account other than the default one.
 
+## Several accounts
+
+Each message goes out from one account: the one you name ("send it from my **pro** account"), or the platform's default account. With several accounts and no default, Claude asks which one, and the confirmation names the account that sends and the ones that do not.
+
+```bash
+uv run social-video-mcp --add-account instagram pro ~/Downloads/www.instagram.com_cookies.txt --delete-export
+uv run social-video-mcp --default-account instagram perso
+uv run social-video-mcp --message-login instagram            # checks every Instagram account
+```
+
+The limits that protect the people you write to count **all your accounts of a platform together**: the total per day, the delay between two messages, and the same text sent to several people. Having more accounts never means sending more of the same message, and Claude does not switch accounts to get around a limit.
+
 ## Confirmation
 
 Every message is confirmed by you:
@@ -54,9 +66,10 @@ Keep Claude Code asking permission before `message_send` (don't add it to the al
 |---|---|
 | Recipients per message | 1 |
 | Messages per account and platform | 20 per 24 h (50 at most) |
-| Delay between two messages from one account | 30 s (10 s at least) |
-| Same text to different people | 3 per 24 h, then refused |
-| Same text to the same person | refused for 15 min |
+| All your accounts of a platform together | 50 per 24 h (never more) |
+| Delay between two messages on a platform, whatever the account | 30 s (10 s at least) |
+| Same text to different people, all accounts and platforms together | 3 per 24 h, then refused |
+| Same text to the same person, from any account | refused for 15 min |
 | Length | 1000 characters |
 
 Instagram and TikTok restrict accounts that send many similar messages, and automated sending is against their terms. This is for your own personal messages, not for prospecting or mass messaging, and it refuses to act like one.

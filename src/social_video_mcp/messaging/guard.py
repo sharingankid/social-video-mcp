@@ -93,28 +93,32 @@ class MessageGuard:
         os.chmod(tmp, 0o600)
         os.replace(tmp, self.path)
 
-    def sent_today(self, platform: str, account: str) -> int:
+    def _recent(self, platform: str | None = None, account: str | None = None) -> list[dict[str, Any]]:
+        """Messages counted against the limits in the last 24 hours, for one platform and/or one account."""
         now = self.clock()
-        return sum(
-            1
-            for e in self._entries()
-            if e.get("platform") == platform
-            and e.get("account") == account.casefold()
-            and e.get("status") in COUNTED
-            and now - e["ts"] < DAY
-        )
+        return [
+            e for e in self._entries()
+            if e.get("status") in COUNTED and now - e["ts"] < DAY
+            and (platform is None or e.get("platform") == platform)
+            and (account is None or e.get("account") == account.casefold())
+        ]
+
+    def sent_today(self, platform: str, account: str | None = None) -> int:
+        """Messages in the last 24 hours from one account, or from all accounts of the platform (account None)."""
+        return len(self._recent(platform, account))
 
     # ------------------------------------------------------------------ limits
 
     def check(self, platform: str, account: str, recipient: Recipient, text: str) -> None:
-        """Raises NotSentError when this message must not be sent now."""
+        """Raises NotSentError when this message must not be sent now.
+
+        With several accounts, the limits that protect people count every account together: the total per
+        platform, the delay between two messages, and the same text sent to several people. Having more
+        accounts never means sending more of the same message."""
         now, acct, text_fp = self.clock(), account.casefold(), fingerprint(text)
-        mine = [
-            e
-            for e in self._entries()
-            if e.get("platform") == platform and e.get("account") == acct and e.get("status") in COUNTED
-            and now - e["ts"] < DAY
-        ]
+        platform_recent = self._recent(platform)
+        mine = [e for e in platform_recent if e.get("account") == acct]
+
         limit = self.settings.messaging_daily_limit
         if len(mine) >= limit:
             wait = DAY - (now - min(e["ts"] for e in mine))
@@ -122,25 +126,35 @@ class MessageGuard:
                 f"Daily limit reached: {len(mine)} messages sent from this account in the last 24 hours "
                 f"(limit {limit}). Next possible in about {_duration(wait)}."
             )
-        if mine:
-            last = max(e["ts"] for e in mine)
+        total = self.settings.messaging_total_limit
+        if len(platform_recent) >= total:
+            wait = DAY - (now - min(e["ts"] for e in platform_recent))
+            raise NotSentError(
+                f"Daily limit reached for all your accounts together: {len(platform_recent)} messages on this "
+                f"platform in the last 24 hours (limit {total}, whatever the account). Next possible in about "
+                f"{_duration(wait)}."
+            )
+        if platform_recent:
+            last = max(e["ts"] for e in platform_recent)
             gap = self.settings.messaging_min_interval - (now - last)
             if gap > 0:
                 raise NotSentError(
-                    f"Too soon after the previous message: wait {_duration(gap)} before sending another one "
-                    "from this account."
+                    f"Too soon after the previous message: wait {_duration(gap)} before sending another one on "
+                    "this platform (from any of your accounts)."
                 )
-        same_text = [e for e in mine if e.get("text_fp") == text_fp]
-        if any(e.get("recipient") == recipient.key and now - e["ts"] < DUPLICATE_WINDOW for e in same_text):
+        everywhere = [e for e in self._recent() if e.get("text_fp") == text_fp]
+        if any(e.get("recipient") == recipient.key and now - e["ts"] < DUPLICATE_WINDOW
+               and e.get("platform") == platform for e in everywhere):
             raise NotSentError(
-                "This exact message was already sent to this person a few minutes ago: not sent again."
+                "This exact message was already sent to this person a few minutes ago (from one of your accounts): "
+                "not sent again."
             )
-        others = {e.get("recipient") for e in same_text} - {recipient.key}
+        others = {(e.get("platform"), e.get("recipient")) for e in everywhere} - {(platform, recipient.key)}
         if len(others) >= SAME_TEXT_MAX_RECIPIENTS:
             raise NotSentError(
-                f"This text was already sent to {len(others)} other people today: sending the same message to "
-                "many people looks like bulk messaging (and gets accounts restricted), so it is refused. "
-                "Write a message for this person."
+                f"This text was already sent to {len(others)} other people today (all your accounts and platforms "
+                "together): sending the same message to many people looks like bulk messaging (and gets accounts "
+                "restricted), so it is refused. Write a message for this person."
             )
 
     # ------------------------------------------------------------------ confirmation codes

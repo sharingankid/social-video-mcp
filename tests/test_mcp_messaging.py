@@ -198,7 +198,35 @@ def test_dry_run_needs_no_confirmation(tmp_path, sites):
             )
             assert not res.is_error and _text(res).startswith("Dry run, nothing sent.")
             res = await client.call_tool("accounts", {})
-            assert "Messages: enabled" in _text(res) and "tt_test (TikTok) 0/20" in _text(res)
+            assert "Messages: enabled" in _text(res) and "- TikTok: tt_test 0/20" in _text(res)
 
     anyio.run(go)
     assert seen == [] and sites.sent == [] and _log(tmp_path) == []
+
+
+def test_several_accounts(tmp_path, sites):
+    _setup(tmp_path)
+    settings = make_settings(tmp_path)
+    add_test_account(settings, "instagram", "pro_account")
+    sites.sent.clear()
+    seen: list[str] = []
+
+    async def go():
+        async with Client(_params(tmp_path, sites), elicitation_callback=_answer("accept", True, seen)) as client:
+            res = await client.call_tool("message_send", {"platform": "instagram", "to": "@marie.d", "text": "Coucou"})
+            assert res.is_error and "Several Instagram accounts are saved (le_test, pro_account)" in _text(res)
+            assert seen == []
+            res = await client.call_tool("message_send", {"platform": "instagram", "to": "@marie.d", "text": "Coucou",
+                                                          "account": "pro_account"})
+            assert not res.is_error, _text(res)
+            assert "from all your Instagram accounts" in _text(res)
+            res = await client.call_tool("message_send", {"platform": "instagram", "to": "@leo", "text": "Salut Leo",
+                                                          "account": "le_test"})
+            assert res.is_error and "from any of your accounts" in _text(res)
+            res = await client.call_tool("accounts", {})
+            assert "- Instagram: le_test 0/20, pro_account 1/20 — all together 1/50" in _text(res)
+
+    anyio.run(go)
+    assert len(seen) == 1 and 'from your account "pro_account" (not “le_test”)' in seen[0]
+    assert "1/50 from all your Instagram accounts" not in seen[0] and "0/50 from all your Instagram accounts" in seen[0]
+    assert sites.sent == [("instagram", "thr_marie.d", "Coucou")]

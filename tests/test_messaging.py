@@ -133,6 +133,41 @@ def test_refuses_duplicate_and_bulk_text(tmp_path):
     guard.check("instagram", "me", _to("d"), "Hey Dan, how was the trip?")  # a personal message is fine
 
 
+def test_limits_count_all_accounts_together(tmp_path):
+    guard, clock = _guard(tmp_path, messaging_daily_limit=5, messaging_total_limit=6, messaging_min_interval=30)
+    for i in range(4):
+        guard.check("instagram", "perso", _to(f"p{i}"), f"hello {i}")
+        guard.record("instagram", "perso", _to(f"p{i}"), f"hello {i}", "sent")
+        clock.now += 31
+    # Right after a message from "perso", "pro" has to wait too.
+    guard.check("instagram", "pro", _to("q0"), "salut 0")
+    guard.record("instagram", "pro", _to("q0"), "salut 0", "sent")
+    with pytest.raises(NotSentError, match="from any of your accounts"):
+        guard.check("instagram", "perso", _to("p9"), "hello 9")
+    clock.now += 31
+    guard.record("instagram", "pro", _to("q1"), "salut 1", "sent")
+    clock.now += 31
+    assert guard.sent_today("instagram") == 6 and guard.sent_today("instagram", "pro") == 2
+    with pytest.raises(NotSentError, match=r"all your accounts together: 6 messages .*\(limit 6"):
+        guard.check("instagram", "third", _to("z"), "yo")
+    guard.check("tiktok", "perso", Recipient("tiktok", username="zz"), "yo")  # another platform: its own total
+
+
+def test_same_text_counts_across_accounts_and_platforms(tmp_path):
+    guard, clock = _guard(tmp_path, messaging_min_interval=10)
+    text = "Check out my new shop!"
+    plan = [("instagram", "perso", _to("a")), ("instagram", "pro", _to("b")),
+            ("tiktok", "perso", Recipient("tiktok", username="cc"))]
+    for platform, account, to in plan:
+        guard.check(platform, account, to, text)
+        guard.record(platform, account, to, text, "sent")
+        clock.now += 11
+    with pytest.raises(NotSentError, match="3 other people today .*all your accounts and platforms"):
+        guard.check("instagram", "third", _to("d"), text)
+    with pytest.raises(NotSentError, match="already sent to this person"):
+        guard.check("instagram", "pro", _to("a"), text)  # same person, another account
+
+
 def test_log_never_contains_the_text(tmp_path):
     guard, _ = _guard(tmp_path)
     guard.record("instagram", "Me", _to("a"), "a very private sentence", "sent")
