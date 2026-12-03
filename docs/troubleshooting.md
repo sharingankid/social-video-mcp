@@ -29,7 +29,8 @@ uv run social-video-mcp --test "<link>" --account <name>   # reads the link the 
 
 - **No `prospect_` tools**: the server was registered without `SOCIAL_VIDEO_MCP_PROSPECTS=1` in its `env` (see [Prospect research](prospects.md#enable-it)), or Claude Code was not restarted.
 - **"Stopped after 3 failures in a row"**: the site is limiting the reading account. Wait a few hours and run again with a smaller `count`.
-- **Hashtags or seeds find nothing**: Instagram only shows them to a logged-in account; export the account's cookies again.
+- **Hashtags find nothing ("answers 404")**: Instagram no longer gives hashtag posts to gallery-dl. Use seed accounts instead.
+- **Seeds or saved posts find nothing**: Instagram only shows them to a logged-in account; export the account's cookies again.
 
 ## Transcription
 

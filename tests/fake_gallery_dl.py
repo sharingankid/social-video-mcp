@@ -13,6 +13,7 @@ Instagram needs cookies (like the real site); TikTok does not.
 Prospect research (users listed in PROSPECTS have their own bio, link, followers and captions, dated
 from the real clock so that "posted recently" stays true):
   instagram.com/explore/tags/<tag>/ posts of nails_lu (twice), nails_ines, beauty_big, nails_private, devoratechfr
+                                    ("closedtag": 404, like Instagram since late 2026)
   instagram.com/<seed>/following/   Queue messages: nails_lea, nails_lu, private_person (private), nails_dnc
   instagram.com/<user>/saved/       posts of nails_sara and cooking_guy
   tiktok.com/@<user>/saved|liked    posts of tt_nails_a (twice), tt_nails_b and the user
@@ -176,6 +177,10 @@ def main(argv: list[str]) -> int:
         for f in items:
             messages.append([3, f["video_url"] or f["display_url"], f])
             files.append((f["extension"], f))
+    elif (m := re.search(r"instagram\.com/explore/tags/([^/]+)", url)) and m.group(1) == "closedtag":
+        print("[instagram][error] HttpError: '404 Not Found' for "
+              "'https://www.instagram.com/api/v1/tags/closedtag/sections/'", file=sys.stderr)
+        return 4
     elif m := re.search(r"instagram\.com/explore/tags/([^/]+)", url):
         authors = ["nails_lu", "nails_ines", "nails_lu", "beauty_big", "nails_private", "devoratechfr"]
         for n, user in enumerate(authors[: int(options.get("max-posts", 50))]):

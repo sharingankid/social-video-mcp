@@ -170,10 +170,11 @@ the user offers, and prepare one message per person. The user reads, edits and s
 these tools never send anything.
 1. `prospect_campaign_save`: who is looked for (platform, city, niche words, hashtags, seed accounts, follower
    range) and the offer. If the offer is missing, ask the user for it: every message is built on it.
-2. `prospect_find`: reads profiles at a person's pace (40 at most per run), scores how well each one fits,
-   with the reasons, and keeps them in the list. Sources: Instagram hashtags, accounts followed by the seed
-   accounts, the reading account's saved posts, or handles the user gives; TikTok saved or liked posts of the
-   reading account, or handles.
+2. `prospect_find`: reads profiles at a person's pace (20 to 30 seconds each, 40 at most per run: start with
+   10), scores how well each one fits, with the reasons, and keeps them in the list. Sources: on Instagram,
+   accounts followed by the seed accounts (a supplier, a school, or a prospect who follows her peers: the best
+   source), the reading account's saved posts, handles the user gives, or hashtags (Instagram currently
+   refuses them: say so and use seeds); on TikTok, saved or liked posts of the reading account, or handles.
 3. For each prospect worth it, best scores first: `prospect_view`, then look at their content (`post_analyze`
    on their best or latest post, `profile_analyze` if needed), write a message for this person only, and
    `prospect_save_draft`.
@@ -1531,7 +1532,7 @@ if SETTINGS.prospects_enabled:
         ],
         ctx: Context,
         count: Annotated[int, Field(ge=1, le=pros.MAX_FIND, description="Profiles to read in this run (1 to 40). "
-                                                                       "About 5 to 10 seconds each.")] = 15,
+                                                                       "About 20 to 30 seconds each on Instagram.")] = 10,
         handles: Annotated[list[str] | None, Field(description="With source=handles: @handles or profile links.")] = None,
         account: Annotated[str | None, Field(description="Saved account that reads; default: the campaign's, then the "
                                                          "platform's default.")] = None,
