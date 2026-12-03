@@ -1,0 +1,916 @@
+""""social-video" MCP server: what Claude needs to summarize TikTok, Instagram and YouTube videos and playlists.
+
+The server summarizes nothing itself (no API key): it returns video metadata, timestamped
+transcripts and key frames, and Claude writes the summary.
+"""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import os
+import sys
+from pathlib import Path
+from typing import Annotated, Any, Literal
+
+import anyio.to_thread
+from mcp.server.mcpserver import Context, Image, MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+from mcp_types import ToolAnnotations
+from pydantic import Field
+
+from . import __version__
+from .accounts import (
+    AccountError,
+    account_hint,
+    add_account,
+    list_accounts,
+    remove_account,
+    resolve_account,
+    set_default,
+)
+from .config import ENV, Settings
+from .fetch import FetchError, Media, fetch_info, get_media, is_url
+from .frames import MediaToolError, extract_frames, frame_times, probe
+from .playlists import (
+    LINK_LIST,
+    PlaylistError,
+    PlaylistPage,
+    PlaylistStore,
+    describe_kind,
+    list_playlist,
+    page_from_links,
+)
+from .transcribe import (
+    Transcript,
+    TranscriptionError,
+    WhisperTranscriber,
+    get_transcript,
+)
+from .utils import (
+    PLATFORM_LABELS,
+    PLATFORMS,
+    fmt_date,
+    fmt_num,
+    fmt_percent,
+    fmt_ts,
+    name_key,
+    normalize_language,
+    platform_of,
+    plural,
+    shorten,
+)
+
+logging.basicConfig(
+    stream=sys.stderr,  # never stdout: it is the MCP protocol channel
+    level=os.environ.get(ENV + "LOG_LEVEL", "INFO").upper(),
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+)
+log = logging.getLogger("social_video_mcp")
+
+SETTINGS = Settings.from_env()
+WHISPER = WhisperTranscriber(SETTINGS)
+STORE = PlaylistStore(SETTINGS.playlists_file)
+
+MAX_PLAYLIST_FRAMES = 12  # across all videos, to stay under the clients' output limit
+PLAYLIST_TRANSCRIPT_CHARS = 3_000  # per video, when analyzing a playlist
+
+INSTRUCTIONS = """\
+Tools to summarize TikTok, Instagram and YouTube videos and playlists (or local video files).
+
+One video: `video_analyze` with the link (TikTok, Instagram reel, YouTube video or Short). It returns the
+metadata (author, description, statistics), the timestamped transcript and key frames, including the very
+first one (the hook). `video_info` is enough for statistics; `video_transcribe` for the text only.
+
+Playlists: the notebook keeps playlists under a name ("my AI ideas playlist"). `playlists` lists them,
+`playlist_save` adds one, `playlist_remove` removes one. `playlist_read` lists the videos of a playlist
+(saved name or link) without downloading them; `playlist_analyze` analyzes them in batches (use `start`
+to continue). A playlist is either a list link (TikTok collection or playlist, YouTube playlist or channel,
+profile) or a list of video links. The link list is for when the site refuses to give the list itself
+(blocked TikTok collection, Instagram saved posts): collect the video links in the user's browser, then
+save them.
+
+Accounts: `accounts` lists the saved accounts per platform. The `account` parameter picks which one to use
+for private content; left empty, the platform's default account or the saved playlist's account is used.
+Public videos are read without an account. Cookies are added by the user, from the command line: never ask
+for them in the conversation and never open the cookie files.
+
+Always write the summary yourself from what the tools return, without inventing what is not there. If a
+transcript is empty (music only), rely on the description and the frames. The first call that uses Whisper
+can take a minute or two.
+"""
+
+mcp = MCPServer(
+    "social-video",
+    title="Social video — TikTok, Instagram, YouTube",
+    instructions=INSTRUCTIONS,
+    version=__version__,
+)
+
+READ_ONLY = ToolAnnotations(readOnlyHint=True, openWorldHint=True)
+LOCAL_READ = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
+
+Source = Annotated[
+    str,
+    Field(
+        description=(
+            "Link to a TikTok video, an Instagram reel, a YouTube video or Short, "
+            "or path to a local video file (Windows paths like C:\\… are accepted)."
+        )
+    ),
+]
+PlaylistRef = Annotated[
+    str,
+    Field(
+        description=(
+            "Name of a saved playlist (see the playlists tool), or link to a list: TikTok collection or "
+            "playlist, YouTube playlist or channel, profile."
+        )
+    ),
+]
+Language = Annotated[
+    str | None,
+    Field(description="Spoken language if you know it (en, fr, es…). Empty = automatic detection."),
+]
+AccountName = Annotated[
+    str | None,
+    Field(
+        description=(
+            "Name of the account to use for private content (see the accounts tool). Empty = the platform's "
+            "default account, or the one attached to the saved playlist. Not needed for a public video."
+        )
+    ),
+]
+TranscriptionMode = Literal["auto", "whisper", "subtitles", "none"]
+TRANSCRIPTION_HELP = (
+    "auto = the site's subtitles if they are in the spoken language, otherwise local Whisper; "
+    "whisper = always Whisper; subtitles = only the site's; none = no text."
+)
+NO_AUDIO = "no audio track"
+
+
+# --------------------------------------------------------------------------- rendering
+
+
+def _upper_first(text: str) -> str:
+    return text[:1].upper() + text[1:]
+
+
+def _who(meta: dict[str, Any]) -> str:
+    uploader, channel = meta.get("uploader"), meta.get("channel")
+    platform = platform_of(meta.get("webpage_url") or "")
+    if platform == "youtube":
+        return channel or uploader or meta.get("title") or "video"
+    handle, name = (channel, uploader) if platform == "instagram" else (uploader, channel)
+    if not handle:
+        return name or meta.get("title") or "video"
+    who = f"@{handle}"
+    if name and name != handle:
+        who += f" ({name})"
+    return who
+
+
+def _meta_lines(meta: dict[str, Any]) -> list[str]:
+    lines = []
+    platform = platform_of(meta.get("webpage_url") or "")
+    if platform:
+        lines.append(f"- Platform: {PLATFORM_LABELS[platform]}")
+    if meta.get("webpage_url"):
+        lines.append(f"- Link: {meta['webpage_url']}")
+    if meta.get("source_path"):
+        lines.append(f"- File: {meta['source_path']}")
+    if platform == "youtube" and meta.get("title"):
+        lines.append(f"- Title: {meta['title']}")
+
+    facts = []
+    if meta.get("duration"):
+        facts.append(f"duration {fmt_ts(meta['duration'])}")
+    published = fmt_date(meta.get("upload_date"), meta.get("timestamp"))
+    if published:
+        facts.append(f"published {published}")
+    if facts:
+        lines.append("- " + _upper_first(" · ".join(facts)))
+
+    stat_keys = (
+        ("views", "view_count"), ("likes", "like_count"), ("comments", "comment_count"),
+        ("shares", "repost_count"), ("saves", "save_count"),
+    )
+    stats = [f"{fmt_num(meta[k])} {label}" for label, k in stat_keys if isinstance(meta.get(k), (int, float))]
+    if stats:
+        lines.append("- Stats: " + " · ".join(stats))
+    views = meta.get("view_count")
+    if isinstance(views, (int, float)) and views > 0:
+        parts = [("likes", "like_count"), ("comments", "comment_count"), ("shares", "repost_count")]
+        present = [(label, meta[k]) for label, k in parts if isinstance(meta.get(k), (int, float))]
+        if present:
+            formula = " + ".join(label for label, _ in present)
+            if len(present) > 1:
+                formula = f"({formula})"
+            lines.append(
+                f"- Engagement rate: {fmt_percent(100 * sum(v for _, v in present) / views)} ({formula} / views)"
+            )
+    if meta.get("track"):
+        artists = meta.get("artists") or []
+        lines.append(f"- Sound: {meta['track']}" + (f" — {', '.join(artists)}" if artists else ""))
+    if meta.get("hashtags"):
+        lines.append("- Hashtags: " + " ".join(f"#{t}" for t in meta["hashtags"]))
+    if meta.get("source_infos"):
+        lines.append(f"- Info source: {meta['source_infos']}")
+    return lines
+
+
+def shorten_block(text: str, limit: int) -> str:
+    text = text.strip()
+    return text if len(text) <= limit else text[:limit].rsplit(" ", 1)[0] + " […]"
+
+
+def render_header(meta: dict[str, Any]) -> str:
+    lines = [f"# Video — {_who(meta)}", *_meta_lines(meta)]
+    if meta.get("description"):
+        lines += ["", "## Description", shorten_block(meta["description"], 4000)]
+    return "\n".join(lines)
+
+
+def render_transcript(
+    transcript: Transcript | None, note: str | None, *, heading: str = "##", max_chars: int = 60_000
+) -> str:
+    if transcript is None:
+        return f"{heading} Transcript\n{note or 'Not requested.'}"
+    if transcript.method == NO_AUDIO:
+        return f"{heading} Transcript\nThe video has no audio track: nothing to transcribe."
+    title = f"{heading} Transcript — {transcript.method}"
+    if transcript.language and "Whisper" in transcript.method:
+        prob = transcript.language_probability
+        title += f", detected language: {transcript.language}" + (f" ({prob:.0%})" if prob else "")
+    if transcript.is_empty:
+        return f"{title}\nNo speech detected (music only, or text shown on screen only)."
+    return f"{title}\n{transcript.to_text(max_chars=max_chars)}"
+
+
+def _playlist_title(page: PlaylistPage, saved: dict[str, Any] | None) -> list[str]:
+    name = saved["name"] if saved else (page.title or "Playlist")
+    kind = page.kind + (f" ({plural(page.total, 'video')})" if page.total is not None else "")
+    lines = [f"# Playlist — {name}", f"- Type: {kind}"]
+    if page.owner:
+        lines.append(f"- Owner: @{page.owner}")
+    if saved and page.title and name_key(page.title) != name_key(saved["name"]):
+        lines.append(f"- Title on the site: {page.title}")
+    if page.url:
+        lines.append(f"- {'Source' if page.kind == LINK_LIST else 'Link'}: {page.url}")
+    if saved and saved.get("account"):
+        lines.append(f"- Account used: {saved['account']}")
+    if saved and saved.get("note"):
+        lines.append(f"- Note: {saved['note']}")
+    return lines
+
+
+def _range_line(page: PlaylistPage, verb: str) -> str:
+    first, last = page.entries[0].index, page.entries[-1].index
+    line = f"- Videos {verb}: #{first} to #{last}"
+    if page.has_more:
+        return line + f" — there are more: call again with start={last + 1}"
+    return line + " — end of the list"
+
+
+def _empty_playlist_text(page: PlaylistPage) -> str:
+    if page.start > 1:
+        return f"No video from #{page.start} on: this is the end of the list."
+    return (
+        "No video found. The list may be empty or private, or the site requires being logged in: try with the "
+        "account that has access (account parameter), or collect the video links in the user's browser and save "
+        "them as a link list."
+    )
+
+
+def render_playlist_page(page: PlaylistPage, saved: dict[str, Any] | None) -> str:
+    lines = _playlist_title(page, saved)
+    if not page.entries:
+        return "\n".join([*lines, "", _empty_playlist_text(page)])
+    lines += [_range_line(page, "listed"), ""]
+    for entry in page.entries:
+        m = entry.meta
+        if not m:
+            lines.append(f"{entry.index}. {entry.url}")
+            continue
+        who = _who({**m, "webpage_url": entry.url}) if (m.get("uploader") or m.get("channel")) else "?"
+        text = m.get("title") if platform_of(entry.url) == "youtube" and m.get("title") else None
+        desc = shorten(text or m.get("description") or m.get("title") or "(no description)", 140)
+        facts = []
+        if m.get("duration"):
+            facts.append(fmt_ts(m["duration"]))
+        for key, label in (("view_count", "views"), ("like_count", "likes")):
+            if isinstance(m.get(key), (int, float)):
+                facts.append(f"{fmt_num(m[key])} {label}")
+        published = fmt_date(m.get("upload_date"), m.get("timestamp"))
+        if published:
+            facts.append(published)
+        details = " · ".join(facts)
+        lines.append(f"{entry.index}. {who} — {desc}")
+        lines.append(f"   {details + ' — ' if details else ''}{entry.url}")
+    return "\n".join(lines)
+
+
+def render_video_block(
+    number: int, total: int, index: int, meta: dict[str, Any], transcript: Transcript | None, note: str | None
+) -> str:
+    lines = [f"## Video {number}/{total} (#{index} in the list) — {_who(meta)}", *_meta_lines(meta)]
+    if meta.get("description"):
+        lines.append(f"- Description: {shorten(meta['description'], 600)}")
+    lines += ["", render_transcript(transcript, note, heading="###", max_chars=PLAYLIST_TRANSCRIPT_CHARS)]
+    return "\n".join(lines)
+
+
+# --------------------------------------------------------------------------- steps
+
+
+async def _progress(ctx: Context | None, step: float, total: float, message: str) -> None:
+    log.info(message)
+    if ctx is None:
+        return
+    try:
+        await ctx.report_progress(step, total, message)
+    except Exception:  # noqa: BLE001 — progress is optional
+        pass
+
+
+def _cookies_for(source: str | None, account: str | None, *, strict: bool = True) -> Path | None:
+    """Cookie file of the account to use for this link (None: read without an account)."""
+    if not source or not is_url(source):
+        return None
+    try:
+        found = resolve_account(SETTINGS, platform_of(source), account, strict=strict)
+    except AccountError as exc:
+        raise ToolError(str(exc)) from exc
+    return found.path if found else None
+
+
+def _with_hint(message: str, source: str, cookies: Path | None) -> str:
+    if cookies is not None or not is_url(source):
+        return message
+    return message + account_hint(SETTINGS, platform_of(source))
+
+
+async def _load_media(source: str, language: str | None, account: str | None) -> Media:
+    cookies = _cookies_for(source, account)
+    try:
+        return await anyio.to_thread.run_sync(get_media, source, SETTINGS, language, cookies)
+    except FetchError as exc:
+        raise ToolError(_with_hint(str(exc), source, cookies)) from exc
+
+
+async def _transcribe(media: Media, mode: TranscriptionMode, language: str | None) -> tuple[Transcript | None, str | None]:
+    """Returns (transcript, note). An error here does not block the rest of the analysis."""
+    if mode == "none":
+        return None, "Not requested."
+    try:
+        info = await anyio.to_thread.run_sync(probe, media.video_path)
+        if not info.has_audio:
+            return Transcript([], NO_AUDIO), None
+        duration = media.meta.get("duration") or info.duration or 0
+        limit = SETTINGS.whisper_max_minutes
+        if mode == "auto" and not media.subtitles and limit > 0 and duration > limit * 60:
+            return None, (
+                f"Not done: the video is {fmt_ts(duration)} long and has no usable subtitles. Above {limit} min, "
+                'Whisper is not run automatically. To force it, call again with transcription "whisper" '
+                "(slow on CPU)."
+            )
+        return await anyio.to_thread.run_sync(get_transcript, media, mode, language, WHISPER), None
+    except (TranscriptionError, MediaToolError) as exc:
+        return None, f"Unavailable: {exc}"
+    except Exception as exc:  # noqa: BLE001
+        log.exception("Transcription failed")
+        return None, f"Unavailable: {type(exc).__name__}: {exc}"
+
+
+async def _frames(media: Media, count: int) -> tuple[list[tuple[float, Path]], str]:
+    """Returns (frames, note). An error here does not block the rest of the analysis."""
+    if count <= 0:
+        return [], ""
+    try:
+        info = await anyio.to_thread.run_sync(probe, media.video_path)
+        times = frame_times(media.meta.get("duration") or info.duration, count)
+        frames = await anyio.to_thread.run_sync(
+            extract_frames, media.video_path, media.workdir / "frames", times, SETTINGS.frame_width
+        )
+        return frames, "" if frames else "No frame could be extracted."
+    except MediaToolError as exc:
+        return [], f"Frames unavailable: {exc}"
+
+
+async def _get_page(
+    playlist: str, start: int, limit: int, account: str | None
+) -> tuple[PlaylistPage, dict[str, Any] | None, str | None]:
+    """Returns (page, notebook entry, effective account)."""
+    try:
+        url, saved = STORE.resolve(playlist)
+    except PlaylistError as exc:
+        raise ToolError(str(exc)) from exc
+    effective = (account or "").strip() or ((saved or {}).get("account") or None)
+    if saved and saved.get("links"):
+        return page_from_links(saved, start, limit), saved, effective
+    assert url is not None
+    cookies = _cookies_for(url, effective)
+    try:
+        page = await anyio.to_thread.run_sync(list_playlist, url, SETTINGS, start, limit, cookies)
+    except PlaylistError as exc:
+        raise ToolError(_with_hint(str(exc), url, cookies)) from exc
+    return page, saved, effective
+
+
+# --------------------------------------------------------------------------- tools: one video
+
+
+@mcp.tool(title="Analyze a video", annotations=READ_ONLY, structured_output=False)
+async def video_analyze(
+    source: Source,
+    ctx: Context,
+    frames: Annotated[
+        int, Field(ge=0, le=12, description="Number of key frames to return (0 to 12). The first one shows the hook.")
+    ] = 6,
+    transcription: Annotated[TranscriptionMode, Field(description=TRANSCRIPTION_HELP)] = "auto",
+    language: Language = None,
+    account: AccountName = None,
+) -> list[Any]:
+    """Fetches everything needed to summarize a TikTok video, an Instagram reel or a YouTube video:
+    metadata (author, description, statistics), timestamped transcript of what is said, and key
+    frames. Then write the summary from this result."""
+    lang = normalize_language(language)
+    await _progress(ctx, 0, 3, "Fetching the video…")
+    media = await _load_media(source, lang, account)
+
+    await _progress(ctx, 1, 3, "Transcribing…")
+    transcript, note = await _transcribe(media, transcription, lang)
+
+    await _progress(ctx, 2, 3, "Extracting key frames…")
+    images, frames_note = await _frames(media, frames)
+
+    text = render_header(media.meta) + "\n\n" + render_transcript(transcript, note)
+    if frames > 0:
+        times = ", ".join(fmt_ts(t) for t, _ in images)
+        text += f"\n\n## Key frames ({len(images)})"
+        text += f"\nTimes: {times}" if images else f"\n{frames_note}"
+
+    content: list[Any] = [text]
+    for i, (t, path) in enumerate(images, start=1):
+        content.append(f"Frame {i}/{len(images)} — at {fmt_ts(t)}")
+        content.append(Image(path=path))
+    await _progress(ctx, 3, 3, "Done")
+    return content
+
+
+@mcp.tool(title="Video info", annotations=READ_ONLY, structured_output=False)
+async def video_info(
+    link: Annotated[str, Field(description="Link to a TikTok video, an Instagram reel or a YouTube video.")],
+    account: AccountName = None,
+) -> str:
+    """Quick info about a video without downloading it: author, description, duration, date, views,
+    likes, comments, shares and hashtags."""
+    link = link.strip()
+    cookies = _cookies_for(link, account)
+    try:
+        meta = await anyio.to_thread.run_sync(fetch_info, link, SETTINGS, cookies)
+    except FetchError as exc:
+        raise ToolError(_with_hint(str(exc), link, cookies)) from exc
+    return render_header(meta)
+
+
+@mcp.tool(title="Transcribe a video", annotations=READ_ONLY, structured_output=False)
+async def video_transcribe(
+    source: Source,
+    ctx: Context,
+    language: Language = None,
+    method: Annotated[
+        Literal["auto", "whisper", "subtitles"],
+        Field(description="auto = the site's subtitles if they are reliable, otherwise Whisper; or force one of the two."),
+    ] = "auto",
+    account: AccountName = None,
+) -> str:
+    """Timestamped transcript of what is said in a video (link or local file), without frames."""
+    lang = normalize_language(language)
+    await _progress(ctx, 0, 2, "Fetching the video…")
+    media = await _load_media(source, lang, account)
+    await _progress(ctx, 1, 2, "Transcribing…")
+    transcript, note = await _transcribe(media, method, lang)
+    if transcript is None:
+        raise ToolError(f"Transcription failed. {note or ''}".strip())
+    await _progress(ctx, 2, 2, "Done")
+    return f"Video: {_who(media.meta)}\n\n{render_transcript(transcript, None)}"
+
+
+# --------------------------------------------------------------------------- tools: accounts
+
+
+def render_accounts() -> str:
+    saved = list_accounts(SETTINGS)
+    lines = ["# Saved accounts"]
+    for platform in PLATFORMS:
+        mine = [a for a in saved if a.platform == platform]
+        if not mine:
+            lines.append(f"- {PLATFORM_LABELS[platform]}: none")
+            continue
+        sole = len(mine) == 1
+        parts = []
+        for a in mine:
+            tags = []
+            if a.is_default or sole:
+                tags.append("default")
+            if not a.has_session:
+                tags.append("no session: export again")
+            parts.append(a.name + (f" ({', '.join(tags)})" if tags else ""))
+        lines.append(f"- {PLATFORM_LABELS[platform]}: {', '.join(parts)}")
+        if not sole and not any(a.is_default for a in mine):
+            lines.append("  No default account: set the `account` parameter for private content.")
+    lines += [
+        "",
+        "Accounts are only for private content; public videos are read without an account.",
+        "Adding an account is done by the user, in their terminal (never in the conversation):",
+        "`social-video-mcp --add-account <tiktok|instagram|youtube> <name> <cookie-export.txt> --delete-export`",
+    ]
+    return "\n".join(lines)
+
+
+@mcp.tool(title="Saved accounts", annotations=LOCAL_READ, structured_output=False)
+async def accounts() -> str:
+    """Lists the saved TikTok, Instagram and YouTube accounts (names only, never the cookies) and which
+    one is used by default. Call it before choosing the `account` parameter."""
+    return await anyio.to_thread.run_sync(render_accounts)
+
+
+# --------------------------------------------------------------------------- tools: playlists
+
+
+def _playlist_kind(entry: dict[str, Any]) -> str:
+    if entry.get("links"):
+        return f"{LINK_LIST} ({plural(len(entry['links']), 'video')})"
+    return describe_kind(entry["link"])
+
+
+@mcp.tool(title="Saved playlists", annotations=LOCAL_READ, structured_output=False)
+async def playlists() -> str:
+    """Lists the playlists saved in the notebook (name, type, account, link, note).
+    Call it when the user mentions one of "their playlists" without giving a link."""
+    try:
+        items = STORE.load()
+    except PlaylistError as exc:
+        raise ToolError(str(exc)) from exc
+    if not items:
+        return (
+            "No playlist saved yet.\n"
+            "To add one: playlist_save with a name and the link of the list, or with the links of its videos.\n"
+            f"Notebook file: {STORE.path}"
+        )
+    lines = [f"# Saved playlists ({len(items)})"]
+    for p in items:
+        line = f"- **{p['name']}** — {_playlist_kind(p)}"
+        if p.get("account"):
+            line += f" — account {p['account']}"
+        if p.get("link"):
+            line += f" — {p['link']}"
+        lines.append(line)
+        if p.get("note"):
+            lines.append(f"  Note: {p['note']}")
+    lines.append(f"\nNotebook file: {STORE.path}")
+    return "\n".join(lines)
+
+
+@mcp.tool(
+    title="Save a playlist",
+    annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=True),
+    structured_output=False,
+)
+async def playlist_save(
+    name: Annotated[str, Field(description='Short name to find the playlist again (e.g. "AI ideas").')],
+    link: Annotated[
+        str,
+        Field(description="Link of the list: TikTok collection or playlist, YouTube playlist or channel, profile. "
+                          "Optional when `links` is given (it is then kept as a reference)."),
+    ] = "",
+    links: Annotated[
+        list[str],
+        Field(description="Links of the videos, for a link-list playlist: when the site refuses to read the list "
+                          "(blocked TikTok collection, Instagram saved posts)."),
+    ] = [],  # noqa: B006 — pydantic copies the default value
+    account: Annotated[str, Field(description="Account to use to read this playlist if it is private.")] = "",
+    note: Annotated[str, Field(description="Optional: what this playlist is for.")] = "",
+    append: Annotated[
+        bool, Field(description="true = add `links` to the link list already saved under this name instead of replacing it.")
+    ] = False,
+    verify: Annotated[bool, Field(description="Check that the list link can be read before saving it.")] = True,
+) -> str:
+    """Adds a playlist to the notebook under a name, or replaces the one that already has this name.
+    Give either the link of a list, or the links of its videos."""
+    link = link.strip()
+    title, warning = None, ""
+    if account.strip() and link:
+        _cookies_for(link, account)  # clear error if the account does not exist
+    if link and not links and verify:
+        cookies = _cookies_for(link, account or None)
+        try:
+            page = await anyio.to_thread.run_sync(list_playlist, link, SETTINGS, 1, 3, cookies)
+        except PlaylistError as exc:
+            raise ToolError(
+                "Playlist not saved: it could not be read.\n"
+                + _with_hint(str(exc), link, cookies)
+                + "\nIf the site blocks reading the list, save the links of its videos instead (links parameter). "
+                "To save this link anyway, call again with verify=false."
+            ) from exc
+        link, title = page.url or link, page.title
+        if not page.entries:
+            warning = "\nWarning: no video could be read for now. " + _empty_playlist_text(page)
+    try:
+        entry, replaced = await anyio.to_thread.run_sync(STORE.add, name, link, note, title, account, links, append)
+    except PlaylistError as exc:
+        raise ToolError(str(exc)) from exc
+    text = f'Playlist "{entry["name"]}" {"updated" if replaced else "saved"} ({_playlist_kind(entry)}).'
+    if entry.get("link"):
+        text += f"\nLink: {entry['link']}"
+    if entry.get("account"):
+        text += f"\nAccount: {entry['account']}"
+    if title and name_key(title) != name_key(entry["name"]):
+        text += f"\nTitle on the site: {title}"
+    return text + warning
+
+
+@mcp.tool(
+    title="Remove a playlist from the notebook",
+    annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=False),
+    structured_output=False,
+)
+async def playlist_remove(
+    name: Annotated[str, Field(description="Name of the saved playlist to remove.")],
+) -> str:
+    """Removes a playlist from the notebook. The playlist itself, on the site, is not touched."""
+    try:
+        removed = await anyio.to_thread.run_sync(STORE.remove, name)
+    except PlaylistError as exc:
+        raise ToolError(str(exc)) from exc
+    return f'"{removed["name"]}" removed from the notebook. Nothing is changed on the site.'
+
+
+@mcp.tool(title="Read a playlist", annotations=READ_ONLY, structured_output=False)
+async def playlist_read(
+    playlist: PlaylistRef,
+    start: Annotated[int, Field(ge=1, description="Number of the first video to list (1 = beginning).")] = 1,
+    limit: Annotated[int, Field(ge=1, le=100, description="Number of videos to list (1 to 100).")] = 30,
+    account: AccountName = None,
+) -> str:
+    """Lists the videos of a playlist (saved name or link) without downloading them: number, author,
+    title or description, duration, views, likes, date and link of each video."""
+    page, saved, _ = await _get_page(playlist, start, limit, account)
+    return render_playlist_page(page, saved)
+
+
+@mcp.tool(title="Analyze the videos of a playlist", annotations=READ_ONLY, structured_output=False)
+async def playlist_analyze(
+    playlist: PlaylistRef,
+    ctx: Context,
+    start: Annotated[int, Field(ge=1, description="Number of the first video to analyze (1 = beginning).")] = 1,
+    limit: Annotated[int, Field(ge=1, le=10, description="Number of videos to analyze in this batch (1 to 10).")] = 5,
+    frames_per_video: Annotated[
+        int, Field(ge=0, le=3, description="Key frames per video (0 to 3); 12 frames in total at most.")
+    ] = 1,
+    transcription: Annotated[TranscriptionMode, Field(description=TRANSCRIPTION_HELP)] = "auto",
+    language: Language = None,
+    account: AccountName = None,
+) -> list[Any]:
+    """Analyzes a batch of videos from a playlist (saved name or link): for each one, metadata,
+    transcript and key frames. To continue, call the tool again with the `start` it gives.
+    Then write the overall summary (themes, formats, hooks, what performs)."""
+    lang = normalize_language(language)
+    await _progress(ctx, 0, 1, "Reading the playlist…")
+    page, saved, effective = await _get_page(playlist, start, limit, account)
+    header = _playlist_title(page, saved)
+    if not page.entries:
+        return ["\n".join([*header, "", _empty_playlist_text(page)])]
+
+    total = len(page.entries)
+    per_video = min(frames_per_video, MAX_PLAYLIST_FRAMES // total)
+    header.append(_range_line(page, "analyzed"))
+    if per_video < frames_per_video:
+        header.append(f"- Frames: {per_video} per video (cap of {MAX_PLAYLIST_FRAMES} frames per batch)")
+    content: list[Any] = ["\n".join(header)]
+
+    for number, entry in enumerate(page.entries, start=1):
+        label = f"Video {number}/{total}"
+        await _progress(ctx, number - 1, total, f"{label}: fetching…")
+        # A link list can mix platforms: the account only applies where it exists.
+        cookies = _cookies_for(entry.url, effective, strict=False)
+        try:
+            media = await anyio.to_thread.run_sync(get_media, entry.url, SETTINGS, lang, cookies)
+        except FetchError as exc:
+            content.append(f"## {label} (#{entry.index} in the list) — {entry.url}\nCould not be analyzed: {exc}")
+            continue
+        meta = {**entry.meta, **media.meta}
+        meta.setdefault("webpage_url", entry.url)
+        await _progress(ctx, number - 0.66, total, f"{label}: transcribing…")
+        transcript, note = await _transcribe(media, transcription, lang)
+        await _progress(ctx, number - 0.33, total, f"{label}: frames…")
+        images, frames_note = await _frames(media, per_video)
+        block = render_video_block(number, total, entry.index, meta, transcript, note)
+        if per_video and not images:
+            block += f"\n{frames_note}"
+        content.append(block)
+        for t, path in images:
+            content.append(f"{label} — frame at {fmt_ts(t)}")
+            content.append(Image(path=path))
+    await _progress(ctx, total, total, "Done")
+    return content
+
+
+# --------------------------------------------------------------------------- prompts
+
+
+@mcp.prompt(title="Summarize a video")
+def video_summary(
+    link: Annotated[str, Field(description="Link to the TikTok, Instagram or YouTube video to summarize")],
+    focus: Annotated[str, Field(description="Optional: what you care about in particular")] = "",
+) -> str:
+    """Analyzes a video, then writes a structured summary."""
+    focus_line = f"\n\nPay particular attention to: {focus.strip()}" if focus.strip() else ""
+    return (
+        f"Analyze this video with the `video_analyze` tool: {link}\n\n"
+        "Then write a summary structured like this:\n"
+        "1. **In short**: 2 or 3 sentences on the topic and the message of the video.\n"
+        "2. **Key points**: the important ideas, facts or steps, in order.\n"
+        "3. **Hook and structure**: what happens in the first 3 seconds, how it unfolds, "
+        "and the call to action if there is one.\n"
+        "4. **On screen**: overlaid text, visuals and editing style seen in the frames.\n"
+        "5. **Numbers**: views, likes, comments, shares, and what they say about performance.\n\n"
+        "Rely only on what the tool returns (transcript, description, frames). "
+        "If something is missing, say so instead of guessing."
+        f"{focus_line}"
+    )
+
+
+@mcp.prompt(title="Summarize a playlist")
+def playlist_summary(
+    playlist: Annotated[str, Field(description="Name of a saved playlist, or link of the playlist")],
+    videos: Annotated[str, Field(description="Optional: how many videos to analyze (10 by default)")] = "10",
+    focus: Annotated[str, Field(description="Optional: what you care about in particular")] = "",
+) -> str:
+    """Goes through a playlist, then writes an overall summary."""
+    focus_line = f"\n\nPay particular attention to: {focus.strip()}" if focus.strip() else ""
+    return (
+        f'Summarize the playlist "{playlist}".\n\n'
+        "1. Call `playlist_read` to see what it contains.\n"
+        f"2. Analyze its first {videos.strip() or '10'} videos with `playlist_analyze`, "
+        "in batches of 5 (use `start` to move to the next batch).\n"
+        "3. Write:\n"
+        "   - **Overview**: the theme of the playlist and how many videos were analyzed.\n"
+        "   - **Recurring ideas and topics**.\n"
+        "   - **Recurring formats, hooks and editing** (rely on the frames).\n"
+        "   - **What performs**: the videos with the best numbers, taking their age into account.\n"
+        "   - **Video by video**: one line each, with its number and link.\n\n"
+        "Rely only on what the tools return. If a video could not be analyzed, say so instead of "
+        "guessing its content."
+        f"{focus_line}"
+    )
+
+
+# --------------------------------------------------------------------------- command line
+
+
+def run_check() -> int:
+    """Installation diagnostics, readable by a human."""
+    import platform
+    import shutil
+    from importlib.metadata import PackageNotFoundError, version
+
+    def ver(pkg: str) -> str:
+        try:
+            return version(pkg)
+        except PackageNotFoundError:
+            return "MISSING"
+
+    ok = True
+    print(f"social-video-mcp {__version__} — Python {platform.python_version()} ({sys.executable})")
+    for pkg in ("mcp", "yt-dlp", "curl_cffi", "faster-whisper", "ctranslate2"):
+        v = ver(pkg)
+        ok &= v != "MISSING"
+        print(f"  {pkg:<15} {v}")
+    for binary in ("ffmpeg", "ffprobe"):
+        path = shutil.which(binary)
+        ok &= path is not None
+        print(f"  {binary:<15} {path or 'MISSING — sudo apt install ffmpeg'}")
+    js = shutil.which("deno") or shutil.which("node")
+    print(f"  JS runtime      {js or 'none — YouTube needs one: install deno or node'}")
+    try:
+        import yt_dlp
+
+        ydl = yt_dlp.YoutubeDL({"quiet": True})
+        plugin = any(getattr(ie, "IE_NAME", "") == "tiktok:playlist" for ie in ydl._ies.values())
+    except Exception:  # noqa: BLE001
+        plugin = False
+    ok &= plugin
+    print(f"  plugin          TikTok creator playlists {'loaded' if plugin else 'MISSING — run uv sync again'}")
+    print(f"  cache           {SETTINGS.cache_dir}  (max {SETTINGS.cache_max_mb} MB)")
+    try:
+        print(f"  notebook        {STORE.path} ({plural(len(STORE.load()), 'playlist')})")
+    except PlaylistError as exc:
+        ok = False
+        print(f"  notebook        UNREADABLE — {exc}")
+    saved = list_accounts(SETTINGS)
+    print(f"  accounts        {SETTINGS.accounts_dir}")
+    for plat in PLATFORMS:
+        names = [a.name + ("" if a.has_session else " [no session]") for a in saved if a.platform == plat]
+        print(f"    {PLATFORM_LABELS[plat]:<13} {', '.join(names) or 'none'}")
+    print(f"  whisper         model {SETTINGS.whisper_model}, device {SETTINGS.whisper_device}")
+    try:
+        import ctranslate2
+
+        print(f"  CUDA GPUs seen  {ctranslate2.get_cuda_device_count()}")
+    except Exception as exc:  # noqa: BLE001
+        print(f"  CUDA GPUs seen  ? ({exc})")
+    try:
+        from faster_whisper.utils import download_model
+
+        path = download_model(SETTINGS.whisper_model, local_files_only=True)
+        print(f"  local model     {path}")
+    except Exception:  # noqa: BLE001
+        print("  local model     not downloaded yet (it will be on first use, or with --download-model)")
+    print("OK" if ok else "Something is missing (see MISSING above).")
+    return 0 if ok else 1
+
+
+def run_test(link: str, account: str | None) -> int:
+    """Reads a link the way Claude would (same accounts, same fallbacks) and prints the result."""
+    print(f"Read test: {link}\n")
+    try:
+        cookies = _cookies_for(link, account)
+    except ToolError as exc:
+        print(f"FAILED\n{exc}")
+        return 1
+    try:
+        page = list_playlist(link, SETTINGS, 1, 5, cookies)
+    except PlaylistError as exc:
+        if "single video" not in str(exc):
+            print(f"FAILED\n{_with_hint(str(exc), link, cookies)}")
+            return 1
+        try:
+            meta = fetch_info(link, SETTINGS, cookies)
+        except FetchError as video_exc:
+            print(f"FAILED\n{_with_hint(str(video_exc), link, cookies)}")
+            return 1
+        print(render_header(meta))
+        return 0
+    print(render_playlist_page(page, None))
+    return 0 if page.entries else 1
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(
+        prog="social-video-mcp",
+        description="MCP server to summarize TikTok, Instagram and YouTube videos (started by Claude over stdio).",
+    )
+    parser.add_argument("--version", action="version", version=f"social-video-mcp {__version__}")
+    parser.add_argument("--check", action="store_true", help="check the installation, then exit")
+    parser.add_argument("--test", metavar="LINK", help="read a link (video or list) the way Claude would, then exit")
+    parser.add_argument("--account", metavar="NAME", help="with --test: account to use")
+    parser.add_argument("--accounts", action="store_true", help="list the saved accounts, then exit")
+    parser.add_argument(
+        "--add-account", nargs=3, metavar=("PLATFORM", "NAME", "FILE"),
+        help="save a cookie export (Netscape format) for this account: tiktok, instagram or youtube",
+    )
+    parser.add_argument("--delete-export", action="store_true", help="with --add-account: delete the exported file after importing it")
+    parser.add_argument("--default-account", nargs=2, metavar=("PLATFORM", "NAME"), help="choose the default account of a platform")
+    parser.add_argument("--remove-account", nargs=2, metavar=("PLATFORM", "NAME"), help="delete the cookies of this account")
+    parser.add_argument("--download-model", action="store_true", help="download the Whisper model ahead of time, then exit")
+    args = parser.parse_args(argv)
+
+    try:
+        if args.add_account:
+            platform, name, source = args.add_account
+            added = add_account(SETTINGS, platform, name, Path(source), delete_source=args.delete_export)
+            print(f'{PLATFORM_LABELS[added.platform]} account "{added.name}" saved: {added.path}')
+            if not args.delete_export:
+                print(f"Remember to delete the export: {source}")
+            return
+        if args.default_account:
+            chosen = set_default(SETTINGS, *args.default_account)
+            print(f"Default {PLATFORM_LABELS[chosen.platform]} account: {chosen.name}")
+            return
+        if args.remove_account:
+            removed = remove_account(SETTINGS, *args.remove_account)
+            print(f'{PLATFORM_LABELS[removed.platform]} account "{removed.name}" removed.')
+            return
+    except AccountError as exc:
+        print(f"FAILED: {exc}")
+        sys.exit(1)
+    if args.accounts:
+        print(render_accounts())
+        return
+    if args.check:
+        sys.exit(run_check())
+    if args.test:
+        sys.exit(run_test(args.test, args.account))
+    if args.download_model:
+        from faster_whisper.utils import download_model
+
+        print(f'Downloading the Whisper model "{SETTINGS.whisper_model}"…')
+        print(f"Ready: {download_model(SETTINGS.whisper_model)}")
+        return
+    mcp.run("stdio")
+
+
+if __name__ == "__main__":
+    main()

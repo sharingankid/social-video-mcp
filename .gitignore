@@ -1,0 +1,15 @@
+.venv/
+.venv-*/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+dist/
+
+# Never commit cookies or personal data
+*cookies*.txt
+cookies/
+accounts/
+comptes/
+playlists.json
+.env

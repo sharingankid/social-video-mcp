@@ -1,0 +1,28 @@
+# Troubleshooting
+
+[← Back to the README](../README.md)
+
+Start with:
+
+```bash
+cd ~/social-video-mcp
+uv run social-video-mcp --check
+uv run social-video-mcp --test "<link>" --account <name>   # reads the link the way Claude would
+```
+
+## Reading
+
+- **"returned an empty response"**: the site refuses the read. If it used to work with this account, export its cookies again. Otherwise it is rate limiting: wait. For a list, use a link list.
+- **"status 10204"** (yt-dlp says "IP address is blocked"): usually the video itself is unavailable, for example under review by TikTok. Try another video.
+- **"may have changed its website"**: `uv lock --upgrade-package yt-dlp && uv sync`.
+- **YouTube: missing JavaScript runtime**: install `deno` or `node`.
+- **A public video asks for a login**: add an account for that platform; it is used as a fallback.
+
+## Transcription
+
+- **NVIDIA GPU, `libcudnn` / `libcublas` error**: the server falls back to CPU by itself. For the GPU, install cuDNN 9 and cuBLAS 12, or force `SOCIAL_VIDEO_MCP_WHISPER_DEVICE=cpu`.
+- **Too slow**: `SOCIAL_VIDEO_MCP_WHISPER_MODEL=base`.
+
+## Cache
+
+`rm -rf ~/.cache/social-video-mcp` clears videos and frames. Accounts and the notebook are not touched.
