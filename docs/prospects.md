@@ -52,7 +52,7 @@ The `prospect_session` prompt runs steps 1 to 3 in one go.
 |---|---|
 | +2 / −3 | the city appears in the bio, the captions or the places tagged / it does not |
 | up to +2 / −5 | niche words found / none (probably not in the niche) |
-| +2 / −2 | no website of their own (no link, a booking tool like Fresha or Planity, a link page, WhatsApp) / a website of their own |
+| +2 / −2 | no website of their own (no link, a booking tool like Planity, Fresha, Iara, Treatwell or Booksy, a link page, WhatsApp) / a website of their own |
 | +1 / −2 / −4 | a post in the last 30 days / no post for longer than the campaign allows / none for 6 months (probably no longer active) |
 | +1 / −1 | followers in the campaign's range / outside it |
 | +1 | prices shown in the captions |
