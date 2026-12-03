@@ -42,11 +42,14 @@ BOOKING = {
     "fresha.com": "Fresha", "planity.com": "Planity", "treatwell.": "Treatwell", "kalendes.com": "Kalendes",
     "booksy.com": "Booksy", "setmore.com": "Setmore", "calendly.com": "Calendly", "simplybook": "SimplyBook",
     "vagaro.com": "Vagaro", "zenchef": "Zenchef", "salonkee": "Salonkee", "doctolib.fr": "Doctolib",
+    "iarabeauty": "Iara", "iara.app": "Iara", "rdv360": "RDV360", "clicrdv": "ClicRDV", "agendize": "Agendize",
+    "uala.": "Uala",
 }
 LINK_PAGES = {
     "linktr.ee": "Linktree", "beacons.ai": "Beacons", "linkin.bio": "Linkin.bio", "lnk.bio": "Lnk.bio",
     "taplink": "Taplink", "bio.link": "Bio.link", "campsite.bio": "Campsite", "msha.ke": "Milkshake",
-    "linkbio": "link page", "solo.to": "Solo.to", "hoo.be": "Hoo.be",
+    "linkbio": "link page", "solo.to": "Solo.to", "hoo.be": "Hoo.be", "bento.me": "Bento",
+    "allmylinks": "AllMyLinks", "snipfeed": "Snipfeed", "linkr.bio": "Linkr", "flowcode": "Flowcode",
 }
 MESSAGING = {"wa.me": "WhatsApp", "whatsapp.com": "WhatsApp", "m.me": "Messenger", "t.me": "Telegram"}
 SOCIAL = ("instagram.com", "tiktok.com", "facebook.com", "fb.com", "youtube.com", "youtu.be", "snapchat.com",
