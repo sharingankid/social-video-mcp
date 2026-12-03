@@ -467,6 +467,15 @@ def _post_line(number: int, post: ProfilePost) -> str:
     return f"{number}. {date}{pinned} — {_post_facts(post)}\n   {text} — {post.url}"
 
 
+def _rhythm(per_week: float) -> str:
+    if per_week >= 1:
+        return f"{per_week:.1f} posts a week"
+    per_month = per_week * 30 / 7
+    if per_month >= 1:
+        return f"{per_month:.1f} posts a month"
+    return f"about one post every {7 / per_week:.0f} days"
+
+
 def render_profile(profile: Profile, stats: dict[str, Any]) -> str:
     label = PLATFORM_LABELS[profile.platform]
     lines = [f"# Profile — {_who_profile(profile)} · {label}", f"- Link: {profile.url}"]
@@ -499,7 +508,7 @@ def render_profile(profile: Profile, stats: dict[str, Any]) -> str:
         period = f"{fmt_date(None, stats['first'])} → {fmt_date(None, stats['last'])}"
         lines.append(f"- Period: {period}; last post {stats['days_since_last']:.0f} days ago")
     if "per_week" in stats:
-        lines.append(f"- Rhythm: {stats['per_week']:.1f} posts a week (median gap {stats['median_gap_days']:.1f} days)")
+        lines.append(f"- Rhythm: {_rhythm(stats['per_week'])} (median gap {stats['median_gap_days']:.1f} days)")
     for key in ("views", "likes", "comments", "shares", "saves"):
         if key in stats:
             v = stats[key]

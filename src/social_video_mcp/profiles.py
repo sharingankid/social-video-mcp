@@ -222,20 +222,7 @@ def _instagram(url: str, handle: str, limit: int, cookies: Path | None) -> Profi
     except gallery.Failed as exc:
         raise ProfileError(gallery.explain(exc, url)) from exc
 
-    edge = lambda key: (user.get(key) or {}).get("count") if isinstance(user.get(key), dict) else None  # noqa: E731
-    profile = Profile(
-        "instagram", user.get("username") or handle, url,
-        name=user.get("full_name") or None,
-        bio=user.get("biography") or None,
-        verified=user.get("is_verified"),
-        private=user.get("is_private"),
-        category=user.get("category_name") or user.get("category") or None,
-        link=user.get("external_url") or None,
-        followers=_num(_first(user.get("count_followed"), edge("edge_followed_by"), user.get("follower_count"))),
-        following=_num(_first(user.get("count_follow"), edge("edge_follow"), user.get("following_count"))),
-        posts_total=_num(_first(user.get("count_media"), edge("edge_owner_to_timeline_media"), user.get("media_count"))),
-        warnings=_short(warnings),
-    )
+    profile = Profile("instagram", user.get("username") or handle, url, warnings=_short(warnings), **instagram_user(user))
     files: dict[str, list[dict[str, Any]]] = {}
     order: list[tuple[str, dict[str, Any]]] = []
     for entry in entries:
@@ -271,6 +258,34 @@ def _instagram(url: str, handle: str, limit: int, cookies: Path | None) -> Profi
     if not profile.posts and not user:
         raise ProfileError("Nothing could be read on this Instagram profile (private, or the account's cookies expired).")
     return profile
+
+
+def instagram_user(user: dict[str, Any]) -> dict[str, Any]:
+    """Profile fields from gallery-dl's Instagram "info" data, whichever API answered.
+
+    The REST API gives follower_count / following_count / media_count; the web API gives edge_* counts.
+    gallery-dl also adds count_* fields that stay at 0 when it did not fill them, and "category" is
+    gallery-dl's own (the extractor name): neither can be trusted."""
+
+    def edge(key: str) -> Any:
+        value = user.get(key)
+        return value.get("count") if isinstance(value, dict) else None
+
+    def count(*values: Any) -> int | None:
+        numbers = [_num(v) for v in values]
+        return next((n for n in numbers if n), next((n for n in numbers if n is not None), None))
+
+    return {
+        "name": user.get("full_name") or None,
+        "bio": user.get("biography") or None,
+        "verified": user.get("is_verified"),
+        "private": user.get("is_private"),
+        "category": user.get("category_name") or None,
+        "link": user.get("external_url") or None,
+        "followers": count(user.get("follower_count"), edge("edge_followed_by"), user.get("count_followed")),
+        "following": count(user.get("following_count"), edge("edge_follow"), user.get("count_follow")),
+        "posts_total": count(user.get("media_count"), edge("edge_owner_to_timeline_media"), user.get("count_media")),
+    }
 
 
 def _youtube(url: str, handle: str, settings: Settings, limit: int, cookies: Path | None) -> Profile:
@@ -362,7 +377,7 @@ def summarize(profile: Profile, now: float | None = None) -> dict[str, Any]:
             out["median_gap_days"] = statistics.median(gaps)
         # The computer's time zone: the user reads "18h" as their own evening.
         local = [datetime.fromtimestamp(t).astimezone() for t in dated]
-        out["timezone"] = local[-1].tzname() or "local time"
+        out["timezone"] = "/".join(dict.fromkeys(time.tzname)) or "local time"  # e.g. CET/CEST
         days = Counter(d.weekday() for d in local)
         out["weekdays"] = [(WEEKDAYS[d], n) for d, n in days.most_common()]
         hours = Counter(d.hour for d in local)

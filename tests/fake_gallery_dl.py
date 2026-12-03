@@ -67,11 +67,12 @@ def ig_post(code: str, user: str = "creator.ig", n: int = 0) -> tuple[dict, list
 
 
 def ig_user(user: str) -> dict:
+    """Shape of the real REST answer: gallery-dl's count_* stay at 0 and "category" is its own."""
     return {"category": "instagram", "subcategory": "info", "username": user, "full_name": "Creator IG",
             "biography": "Growth tips every week", "is_verified": True, "is_private": False,
             "category_name": "Digital creator", "external_url": "https://example.com",
-            "edge_followed_by": {"count": 120_000}, "edge_follow": {"count": 300},
-            "edge_owner_to_timeline_media": {"count": 410}}
+            "count_followed": 0, "count_follow": 0, "count_media": 0,
+            "follower_count": 120_000, "following_count": 300, "media_count": 410}
 
 
 # --------------------------------------------------------------------------- TikTok
