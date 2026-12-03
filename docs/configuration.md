@@ -15,6 +15,7 @@ All optional, read from environment variables.
 | `SOCIAL_VIDEO_MCP_CACHE_MAX_MB` | `3000` | Oldest videos are deleted above this |
 | `SOCIAL_VIDEO_MCP_CONFIG_DIR` | `~/.config/social-video-mcp` | Accounts and playlist notebook |
 | `SOCIAL_VIDEO_MCP_LOG_LEVEL` | `INFO` | `DEBUG` for everything (on stderr) |
+| `SOCIAL_VIDEO_MCP_PROSPECTS` | `0` | `1` adds the prospect research tools |
 
 With Claude Code, set them in the server's `env`:
 

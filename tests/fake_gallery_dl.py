@@ -9,6 +9,13 @@ Instagram needs cookies (like the real site); TikTok does not.
   instagram.com/<user>/info/        the profile
   tiktok.com/@<user>/photo/<id>     photo post with 2 images
   tiktok.com/@<user>/posts          6 posts (videos and photo posts), respects -o tiktok-range
+
+Prospect research (users listed in PROSPECTS have their own bio, link, followers and captions, dated
+from the real clock so that "posted recently" stays true):
+  instagram.com/explore/tags/<tag>/ posts of nails_lu (twice), nails_ines, beauty_big, nails_private, devoratechfr
+  instagram.com/<seed>/following/   Queue messages: nails_lea, nails_lu, private_person (private), nails_dnc
+  instagram.com/<user>/saved/       posts of nails_sara and cooking_guy
+  tiktok.com/@<user>/saved|liked    posts of tt_nails_a (twice), tt_nails_b and the user
 """
 
 from __future__ import annotations
@@ -21,6 +28,49 @@ import sys
 from pathlib import Path
 
 BASE_TS = 1_796_000_000  # 2026-11-28
+NOW = int(__import__("time").time())
+
+# handle: (name, bio, link, followers, private, captions)
+PROSPECTS = {
+    "nails_lu": ("Lu Nails 💅", "Prothésiste ongulaire à Toulouse — Gel X, semi-permanent. RDV via le lien",
+                 "https://www.fresha.com/a/lu-nails-toulouse", 3290, False,
+                 ["Gel X naturel ✨ 55€", "Remplissage 45€ — Toulouse Jean Jaurès", "Nail art pastel"]),
+    "nails_ines": ("Inès Ongles", "Onglerie Toulouse, sur rendez-vous", "https://ines-ongles.fr", 1800, False,
+                   ["Pose américaine", "Ongles en gel Toulouse"]),
+    "nails_lea": ("Léa", "Nail artist 📍Toulouse | contact: lea@gmail.com", None, 650, False,
+                  ["Baby boomer", "Chrome nails 40 €"]),
+    "nails_sara": ("Sara Nails", "Ongles & cils — Blagnac / Toulouse", "https://linktr.ee/saranails", 900, False,
+                   ["Promo de rentrée", "Gel 50€"]),
+    "beauty_big": ("Beauty Big Store", "Le plus grand magasin beauté de Paris", "https://beautybig.com", 250_000,
+                   False, ["Nouvelle collection", "Soldes"]),
+    "cooking_guy": ("Chef Tom", "Recettes faciles, Lyon", None, 5000, False, ["Gratin", "Quiche"]),
+    "nails_private": ("Private", "", None, 300, True, []),
+    "nails_dnc": ("DNC Nails", "Ongles Toulouse", None, 700, False, ["Gel 50€"]),
+    "tt_nails_a": ("Nails A", "Nail art Toulouse 💅 résa en DM", None, 4200, False, ["Gel X tuto #nails #toulouse"]),
+    "tt_nails_b": ("Nails B", "Ongles Montpellier", "https://nails-b.fr", 1500, False, ["Avant/après #ongles"]),
+}
+
+
+def ig_prospect_post(user: str, n: int) -> dict:
+    caption = PROSPECTS[user][5][n % len(PROSPECTS[user][5])] if PROSPECTS[user][5] else ""
+    ts = NOW - (n * 5 + 2) * 86400
+    return {"category": "instagram", "subcategory": "post", "post_id": 5000 + n, "post_shortcode": f"{user[:6]}{n}",
+            "likes": 120 - n * 10, "comment_count": 4, "description": caption, "tags": [], "pinned": False,
+            "username": user, "fullname": PROSPECTS[user][0], "date": date(ts), "post_date": date(ts), "count": 1,
+            "location_name": "Toulouse" if "Toulouse" in PROSPECTS[user][1] and n == 0 else None}
+
+
+def tt_prospect_item(user: str, n: int, ident: int) -> dict:
+    name, bio, link, followers, _, captions = PROSPECTS[user]
+    item = tt_item(str(ident), user, n, photo=False)
+    item["desc"] = captions[n % len(captions)]
+    item["createTime"] = str(NOW - (n * 4 + 1) * 86400)
+    item["author"] = {"uniqueId": user, "nickname": name, "signature": bio, "verified": False,
+                      **({"bioLink": {"link": link}} if link else {})}
+    item["authorStats"] = {"followerCount": followers, "followingCount": 80, "heartCount": 20000, "videoCount": 60}
+    item["stats"] = {"playCount": 3000 - n * 100, "diggCount": 150 - n * 5, "commentCount": 5, "shareCount": 1,
+                     "collectCount": 9}
+    return item
 
 
 def ffmpeg(*args: str) -> None:
@@ -126,6 +176,40 @@ def main(argv: list[str]) -> int:
         for f in items:
             messages.append([3, f["video_url"] or f["display_url"], f])
             files.append((f["extension"], f))
+    elif m := re.search(r"instagram\.com/explore/tags/([^/]+)", url):
+        authors = ["nails_lu", "nails_ines", "nails_lu", "beauty_big", "nails_private", "devoratechfr"]
+        for n, user in enumerate(authors[: int(options.get("max-posts", 50))]):
+            post = ig_prospect_post(user, n) if user in PROSPECTS else ig_post(f"OWN{n}", user, n)[0]
+            messages.append([2, {**post, "tag": m.group(1)}])
+            messages.append([3, f"https://cdn.example/{user}{n}.jpg", {**post, "num": 1}])
+    elif m := re.search(r"instagram\.com/([\w.]+)/following", url):
+        for user in ("nails_lea", "nails_lu", "private_person", "nails_dnc"):
+            messages.append([6, f"https://www.instagram.com/{user}",
+                             {"username": user, "full_name": user.title(), "is_private": user == "private_person"}])
+    elif m := re.search(r"instagram\.com/([\w.]+)/saved", url):
+        for n, user in enumerate(("nails_sara", "cooking_guy")):
+            messages.append([2, ig_prospect_post(user, n)])
+    elif m := re.search(r"tiktok\.com/@([\w.-]+)/(?:saved|liked)", url):
+        for n, user in enumerate(("tt_nails_a", "tt_nails_b", "tt_nails_a", m.group(1))):
+            if user in PROSPECTS:
+                messages.append([2, tt_prospect_item(user, n, 7500000000000000000 + n)])
+            else:
+                messages.append([2, tt_item(str(7500000000000000000 + n), user, n, photo=False)])
+    elif (m := re.search(r"instagram\.com/([\w.]+)/info", url)) and m.group(1) in PROSPECTS:
+        name, bio, link, followers, private, _ = PROSPECTS[m.group(1)]
+        messages.append([2, {**ig_user(m.group(1)), "full_name": name, "biography": bio, "external_url": link,
+                             "follower_count": followers, "media_count": 72, "following_count": 400,
+                             "is_private": private, "is_verified": False, "category_name": None}])
+    elif (m := re.search(r"instagram\.com/([\w.]+)/posts", url)) and m.group(1) in PROSPECTS:
+        if PROSPECTS[m.group(1)][4]:
+            print("[instagram][error] This account is private", file=sys.stderr)
+            return 4
+        for n in range(min(4, int(options.get("max-posts", 50)))):
+            post = ig_prospect_post(m.group(1), n)
+            messages += [[2, post], [3, f"https://cdn.example/{post['post_shortcode']}.jpg", {**post, "num": 1}]]
+    elif (m := re.search(r"tiktok\.com/@([\w.-]+)/posts", url)) and m.group(1) in PROSPECTS:
+        for n in range(3):
+            messages.append([2, tt_prospect_item(m.group(1), n, 7600000000000000000 + n)])
     elif m := re.search(r"instagram\.com/([\w.]+)/info", url):
         messages.append([2, ig_user(m.group(1))])
     elif m := re.search(r"instagram\.com/([\w.]+)/posts", url):

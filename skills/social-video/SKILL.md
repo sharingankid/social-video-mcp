@@ -1,6 +1,6 @@
 ---
 name: social-video
-description: Summarizes, breaks down and compares TikTok, Instagram and YouTube videos, photo posts, carousels, playlists and whole profiles with the social-video MCP server, across several accounts. Use it whenever the user gives a link to a video, reel, Short, post, carousel, collection, playlist or profile, asks to analyze an account or a creator, or mentions "my collection", "my saved posts", "my favorites" or "my playlist".
+description: Summarizes, breaks down and compares TikTok, Instagram and YouTube videos, photo posts, carousels, playlists and whole profiles with the social-video MCP server, across several accounts. Use it whenever the user gives a link to a video, reel, Short, post, carousel, collection, playlist or profile, asks to analyze an account or a creator, mentions "my collection", "my saved posts", "my favorites" or "my playlist", or asks to find prospects or clients on Instagram or TikTok and prepare messages for them.
 ---
 
 # Social video: TikTok, Instagram, YouTube
@@ -25,6 +25,7 @@ Write your answer in the user's language, whatever the language of the video or 
 | Summarize a list | `playlist_read`, then `playlist_analyze` in batches of 5 |
 | Keep a list under a name | `playlist_save` |
 | Know which accounts exist | `accounts` |
+| Find prospects, prepare messages for them (when enabled) | `prospect_*`: see below |
 
 Playlist names match without case or accents, and part of the name is enough. Try the name as the user said it before asking for a link.
 
@@ -101,6 +102,23 @@ Guardrails:
 - **Comparing performance**: account for age. A two-month-old video has had more time to gather views than a two-day-old one. Compare rates (engagement, saves per view) rather than raw views, and say so when the sample is small.
 - **Music only**: if the transcript is empty, rely on the description and the frames, and say so.
 
+## Prospect research
+
+Only when the `prospect_*` tools are present (the user enabled them). They find business accounts that may need what the user offers and keep one prepared message per person. **They never send anything**: the user reads, edits and sends each message by hand.
+
+1. `prospect_list` to see the campaigns. No matching campaign: `prospect_campaign_save` with the platform, city, niche words, and on Instagram hashtags or seed accounts (a supplier, a school, a big account of the niche). Ask for the offer if you don't know it (what, proof, price range, tu or vous): every message rests on it.
+2. `prospect_find` with a source: `hashtags`, `seeds`, `saved` (the reading account's saved posts), `handles` on Instagram; `saved`, `liked`, `handles` on TikTok. Start with 10 to 15 profiles: each takes a few seconds, 40 at most per run. Tell the user it takes a few minutes. If it stops after failures, the site is limiting the account: do not insist, suggest later.
+3. Read the scores with their reasons, and skip what does not fit: private individuals, anyone who may be under 18, large brands, accounts out of the area.
+4. For each prospect worth it, best first: `prospect_view`, then look at their content (`post_analyze` on their best or latest post) and write a message for that person, then `prospect_save_draft`. Show the message to the user with the profile link.
+5. When the user says they sent it, got an answer or a no: `prospect_update` (`contacted`, `replied`, `won`, `lost`, or `do_not_contact`, which deletes everything about them except the handle). `prospect_export` writes a Markdown file and a CSV.
+
+Writing a prospect message:
+- In the campaign's tone (tu or vous), 300 to 600 characters, plain and human: no emoji salad, no marketing jargon.
+- First sentence: something true and specific you saw on their profile (a post, their style, their booking link). Then the offer, tied to their situation ("you book through Fresha: a page of your own that links to it…"). One simple question. A last line that makes saying no easy ("if it's not for you, just tell me and I won't come back to it"). Say who the user is.
+- Never invent: no compliment on something you did not see, no shared acquaintance, no past visit, never pose as a customer, no false urgency, no fake discount. If something matters to the prospect (they reject AI, say), respect it in the pitch without lying.
+- One message per person: the server refuses a message too close to another prospect's. Do not work around it by shuffling words; write from what you saw.
+- Advise sending a few a day, by hand, spread out.
+
 ## What the server does not do
 
-It reads; it does not publish: no upload, no comment, no message. To publish or schedule posts, point to the connectors made for that if the user has them (vidIQ, Metricool).
+It reads; it does not publish: no upload, no comment, no message. Prospect messages are prepared for the user to send themselves. To publish or schedule posts, point to the connectors made for that if the user has them (vidIQ, Metricool).

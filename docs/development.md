@@ -20,6 +20,7 @@ src/social_video_mcp/
   gallery.py       gallery-dl, run as a separate program
   posts.py         photo posts and carousels
   profiles.py      whole profiles and their statistics
+  prospects.py     prospect campaigns, discovery, scoring, the list, export
   config.py        environment variables
   utils.py         formatting, languages, platforms
 src/yt_dlp_plugins/extractor/

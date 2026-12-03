@@ -28,6 +28,13 @@ def _default_config_dir() -> Path:
     return Path(base) / APP
 
 
+def _env_bool(name: str, default: bool) -> bool:
+    value = os.environ.get(ENV + name)
+    if value is None or not value.strip():
+        return default
+    return value.strip().lower() in ("1", "true", "yes", "on", "oui")
+
+
 @dataclass(frozen=True)
 class Settings:
     cache_dir: Path
@@ -38,6 +45,7 @@ class Settings:
     whisper_max_minutes: int
     frame_width: int
     config_dir: Path
+    prospects_enabled: bool = False  # prospect research: off unless SOCIAL_VIDEO_MCP_PROSPECTS=1
 
     @property
     def accounts_dir(self) -> Path:
@@ -68,4 +76,5 @@ class Settings:
             whisper_max_minutes=_env_int("WHISPER_MAX_MINUTES", 30),
             frame_width=max(128, min(_env_int("FRAME_WIDTH", 512), 1280)),
             config_dir=Path(config).expanduser() if config else _default_config_dir(),
+            prospects_enabled=_env_bool("PROSPECTS", False),
         )

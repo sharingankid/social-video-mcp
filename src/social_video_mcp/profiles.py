@@ -50,6 +50,7 @@ class ProfilePost:
     pinned: bool = False
     hashtags: list[str] = field(default_factory=list)
     title: str | None = None  # YouTube
+    location: str | None = None  # place tagged on the post
 
 
 @dataclass
@@ -186,6 +187,7 @@ def _tiktok(url: str, handle: str, limit: int, cookies: Path | None) -> Profile:
             items=max(images, 1),
             pinned=bool(meta.get("isPinnedItem")),
             hashtags=info["hashtags"],
+            location=info["location"],
         ))
         if profile.name is None and author:
             stats = meta.get("authorStats") if isinstance(meta.get("authorStats"), dict) else {}
@@ -198,6 +200,8 @@ def _tiktok(url: str, handle: str, limit: int, cookies: Path | None) -> Profile:
             profile.following = _num(stats.get("followingCount"))
             profile.likes_total = _num(_first(stats.get("heartCount"), stats.get("heart")))
             profile.posts_total = _num(stats.get("videoCount"))
+            bio_link = author.get("bioLink") if isinstance(author.get("bioLink"), dict) else {}
+            profile.link = bio_link.get("link") or None
     profile.has_more = len(profile.posts) > limit
     profile.posts = profile.posts[:limit]
     if not profile.posts:
@@ -250,6 +254,7 @@ def _instagram(url: str, handle: str, limit: int, cookies: Path | None) -> Profi
             items=count,
             pinned=bool(meta.get("pinned")),
             hashtags=info["hashtags"],
+            location=info["location"],
         ))
         if profile.name is None and meta.get("fullname"):
             profile.name = meta.get("fullname")

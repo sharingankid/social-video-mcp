@@ -21,6 +21,7 @@ from mcp_types import ToolAnnotations
 from pydantic import Field
 
 from . import __version__, gallery
+from . import prospects as pros
 from .accounts import (
     AccountError,
     account_hint,
@@ -31,7 +32,7 @@ from .accounts import (
     set_default,
 )
 from .config import ENV, Settings
-from .fetch import FetchError, Media, fetch_info, get_media, is_url
+from .fetch import FetchError, Media, fetch_info, get_media, is_url, to_local_path
 from .frames import MediaToolError, extract_frames, frame_times, probe
 from .playlists import (
     LINK_LIST,
@@ -132,10 +133,35 @@ transcript is empty (music only), rely on the description and the frames. The fi
 can take a minute or two.
 """
 
+PROSPECT_INSTRUCTIONS = """
+Prospect research (enabled on this computer): find Instagram or TikTok business accounts that may need what
+the user offers, and prepare one message per person. The user reads, edits and sends each message themselves:
+these tools never send anything.
+1. `prospect_campaign_save`: who is looked for (platform, city, niche words, hashtags, seed accounts, follower
+   range) and the offer. If the offer is missing, ask the user for it: every message is built on it.
+2. `prospect_find`: reads profiles at a person's pace (40 at most per run), scores how well each one fits,
+   with the reasons, and keeps them in the list. Sources: Instagram hashtags, accounts followed by the seed
+   accounts, the reading account's saved posts, or handles the user gives; TikTok saved or liked posts of the
+   reading account, or handles.
+3. For each prospect worth it, best scores first: `prospect_view`, then look at their content (`post_analyze`
+   on their best or latest post, `profile_analyze` if needed), write a message for this person only, and
+   `prospect_save_draft`.
+4. `prospect_list` and `prospect_export` (Markdown + CSV) to work through the list; `prospect_update` when the
+   user has sent a message, got an answer, or was told no.
+Writing a message: the campaign's tone (tu/vous), 300 to 600 characters, a first sentence about something
+true and specific you saw on their profile, then the offer tied to their situation, one simple question,
+and a last line that makes saying no easy. Say who the user is. Never invent a detail, a compliment on
+something you did not see, a shared acquaintance or a past visit; never pose as a customer; no false urgency
+or fake discount. Each message is written for one person: the server refuses near-identical ones. Only
+business accounts (a trade, a shop, a creator selling a service): skip private individuals and anyone who
+may be under 18. When someone says no or asks to be left alone, `prospect_update` with status
+do_not_contact: they are never proposed again. Advise sending a few messages a day by hand, spread out.
+"""
+
 mcp = MCPServer(
     "social-video",
     title="Social video — TikTok, Instagram, YouTube",
-    instructions=INSTRUCTIONS,
+    instructions=INSTRUCTIONS + (PROSPECT_INSTRUCTIONS if SETTINGS.prospects_enabled else ""),
     version=__version__,
 )
 
@@ -1146,6 +1172,298 @@ async def playlist_analyze(
     return content
 
 
+# --------------------------------------------------------------------------- tools: prospects
+
+PROSPECTS = pros.ProspectStore(SETTINGS)
+ProspectHandle = Annotated[str, Field(description="The prospect's @handle (or profile link), as listed by prospect_list.")]
+ProspectPlatform = Annotated[
+    Literal["instagram", "tiktok"] | None, Field(description="Only needed if the handle is listed on both platforms.")
+]
+
+
+def _prospect(handle: str, platform: str | None) -> pros.Prospect:
+    PROSPECTS.load()  # another Claude window may have changed the list
+    try:
+        return PROSPECTS.find(handle, platform)
+    except pros.ProspectError as exc:
+        raise ToolError(str(exc)) from exc
+
+
+def _reading_account(platform: str, name: str | None) -> tuple[Path | None, str | None]:
+    """Cookie file and handle of the account that reads (Instagram lists nothing to a logged-out visitor)."""
+    try:
+        found = resolve_account(SETTINGS, platform, name, strict=True)
+    except AccountError as exc:
+        raise ToolError(str(exc)) from exc
+    if found is None:
+        if platform == "instagram":
+            raise ToolError("Instagram only shows hashtags, followed accounts and profiles to a logged-in account: "
+                            "the user saves one first (see the accounts tool).")
+        return None, None
+    return found.path, found.name
+
+
+if SETTINGS.prospects_enabled:
+
+    @mcp.tool(
+        title="Create or change a prospect campaign",
+        annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False),
+        structured_output=False,
+    )
+    def prospect_campaign_save(
+        name: Annotated[str, Field(description='Campaign name, e.g. "nail artists Toulouse".')],
+        platform: Annotated[
+            Literal["instagram", "tiktok"] | None, Field(description="Where to look. Required for a new campaign.")
+        ] = None,
+        city: Annotated[str | None, Field(description="City the prospects must be linked to (bio, captions, places).")] = None,
+        keywords: Annotated[
+            list[str] | None, Field(description='Niche words looked for in the bio and captions: "ongles", "nail", "prothésiste"…')
+        ] = None,
+        hashtags: Annotated[list[str] | None, Field(description="Instagram: hashtags to explore, e.g. nailstoulouse.")] = None,
+        seeds: Annotated[
+            list[str] | None,
+            Field(description="Instagram: accounts whose followed accounts are explored (a supplier, a school, a big "
+                              "account of the niche)."),
+        ] = None,
+        min_followers: Annotated[int | None, Field(ge=0)] = None,
+        max_followers: Annotated[int | None, Field(ge=1)] = None,
+        max_inactive_days: Annotated[int | None, Field(ge=7, le=365, description="Days without a post before an account counts as inactive.")] = None,
+        offer: Annotated[
+            str | None,
+            Field(description="What the user proposes, their proof (past work, results) and price range: the base of "
+                              "every message."),
+        ] = None,
+        tone: Annotated[Literal["tu", "vous"] | None, Field(description="Address the prospects with tu or vous.")] = None,
+        account: Annotated[str | None, Field(description="Saved account that reads (see the accounts tool).")] = None,
+    ) -> str:
+        """Creates a prospect campaign, or changes the fields given of an existing one (others are kept)."""
+        PROSPECTS.load()
+        try:
+            old = PROSPECTS.campaign(name)
+        except pros.ProspectError:
+            old = None
+        if old is None and platform is None:
+            raise ToolError("Say on which platform this new campaign looks for prospects: instagram or tiktok.")
+        base = old or pros.Campaign(name=name.strip(), platform=platform or "instagram")
+        changes = {
+            "platform": platform, "city": city, "keywords": keywords, "hashtags": hashtags, "seeds": seeds,
+            "min_followers": min_followers, "max_followers": max_followers, "max_inactive_days": max_inactive_days,
+            "offer": offer, "tone": tone, "account": account,
+        }
+        for key, value in changes.items():
+            if value is not None:
+                setattr(base, key, [v.strip() for v in value if v.strip()] if isinstance(value, list) else
+                        value.strip() if isinstance(value, str) else value)
+        if base.min_followers > base.max_followers:
+            raise ToolError("min_followers is above max_followers.")
+        if base.platform == "tiktok" and (base.hashtags or base.seeds):
+            raise ToolError("Hashtags and seed accounts are Instagram sources. On TikTok, prospects come from the "
+                            "reading account's saved or liked posts, or from handles.")
+        PROSPECTS.save_campaign(base)
+        return ("Campaign saved.\n\n" + pros.render_campaign(base, PROSPECTS)
+                + ("" if base.offer else "\n\nAsk the user what they offer before writing any message."))
+
+    @mcp.tool(
+        title="Find prospects",
+        annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True),
+        structured_output=False,
+    )
+    async def prospect_find(
+        campaign: Annotated[str, Field(description="Campaign name (see prospect_list).")],
+        source: Annotated[
+            Literal["hashtags", "seeds", "saved", "liked", "handles"],
+            Field(description="Instagram: hashtags, seeds (accounts followed by the seed accounts), saved (the reading "
+                              "account's saved posts), handles. TikTok: saved, liked, handles."),
+        ],
+        ctx: Context,
+        count: Annotated[int, Field(ge=1, le=pros.MAX_FIND, description="Profiles to read in this run (1 to 40). "
+                                                                       "About 5 to 10 seconds each.")] = 15,
+        handles: Annotated[list[str] | None, Field(description="With source=handles: @handles or profile links.")] = None,
+        account: Annotated[str | None, Field(description="Saved account that reads; default: the campaign's, then the "
+                                                         "platform's default.")] = None,
+    ) -> str:
+        """Finds accounts for a campaign, reads each profile (bio, link, latest posts), scores how well it fits with
+        the reasons, and adds it to the prospect list. Accounts already listed or marked do-not-contact are
+        skipped. Nothing is sent to anyone."""
+        PROSPECTS.load()
+        try:
+            camp = PROSPECTS.campaign(campaign)
+        except pros.ProspectError as exc:
+            raise ToolError(str(exc)) from exc
+        if source == "handles" and not handles:
+            raise ToolError("Give the handles to read (handles).")
+        cookies, me = _reading_account(camp.platform, account or camp.account)
+        await _progress(ctx, 0, count + 1, "Looking for accounts…")
+        try:
+            candidates, notes = await anyio.to_thread.run_sync(
+                lambda: pros.discover(camp, source, cookies, PROSPECTS, count, handles, me))
+        except pros.ProspectError as exc:
+            raise ToolError(str(exc)) from exc
+        found: list[pros.Prospect] = []
+        failed: list[str] = []
+        streak = 0
+        for number, cand in enumerate(candidates, start=1):
+            await _progress(ctx, number, len(candidates) + 1, f"Reading @{cand.handle} ({number}/{len(candidates)})…")
+            try:
+                prospect = await anyio.to_thread.run_sync(
+                    lambda h=cand.handle, src=cand.source: pros.qualify(h, camp, SETTINGS, cookies, src))
+            except pros.ProspectError as exc:
+                failed.append(str(exc))
+                if "private" in str(exc).lower():  # not worth reading again soon; not a sign of blocking
+                    PROSPECTS.load()
+                    PROSPECTS.mark_unreadable(camp.platform, cand.handle)
+                    continue
+                streak += 1
+                if streak >= 3:
+                    failed.append("Stopped after 3 failures in a row: the site may be limiting this account. "
+                                  "Try again later, with fewer profiles.")
+                    break
+                continue
+            streak = 0
+            PROSPECTS.load()
+            PROSPECTS.upsert(prospect)
+            PROSPECTS.save()
+            found.append(prospect)
+            if number < len(candidates):
+                await anyio.sleep(pros.pause_seconds())
+        await _progress(ctx, len(candidates) + 1, len(candidates) + 1, "Done")
+        found.sort(key=lambda p: -p.score)
+        lines = [f"# Prospects found — {camp.name} ({camp.platform.capitalize()}, source: {source})",
+                 f"{plural(len(found), 'profile')} read and scored"
+                 + (f", {len(failed)} could not be read" if failed else "") + "."]
+        good = [p for p in found if p.score >= 3]
+        if found:
+            lines += ["", "Best first (score = how well the account fits; reasons below each):"]
+            for p in found:
+                lines.append(pros.render_line(p))
+                lines.append("  " + "; ".join(p.reasons))
+        elif not failed:
+            lines.append("No new account found: try another source, other hashtags or seed accounts.")
+        if failed:
+            lines += ["", "Not read:"] + [f"- {f}" for f in failed[:8]]
+        if notes:
+            lines += ["", "Notes:"] + [f"- {n}" for n in notes[:6]]
+        lines += ["", (f"{len(good)} with a score of 3 or more. Next: for each one worth it, prospect_view, look at "
+                       "their content (post_analyze on their best post), then write a message for them with "
+                       "prospect_save_draft.")]
+        return "\n".join(lines)
+
+    @mcp.tool(title="Prospect list", annotations=LOCAL_READ, structured_output=False)
+    def prospect_list(
+        campaign: Annotated[str | None, Field(description="Only this campaign.")] = None,
+        status: Annotated[Literal[pros.STATUSES[:-1]] | None, Field(description="Only this status.")] = None,  # type: ignore[valid-type]
+        min_score: Annotated[int | None, Field(description="Only scores at or above this.")] = None,
+        limit: Annotated[int, Field(ge=1, le=200)] = 50,
+    ) -> str:
+        """Campaigns and prospects with their score, status and whether a message is ready, best first."""
+        PROSPECTS.load()
+        if campaign:
+            try:
+                campaign = PROSPECTS.campaign(campaign).name
+            except pros.ProspectError as exc:
+                raise ToolError(str(exc)) from exc
+        camps = [c for c in PROSPECTS.campaigns.values() if campaign is None or c.name == campaign]
+        if not camps:
+            return ("No campaign yet. Create one with prospect_campaign_save: platform, city, niche words, hashtags "
+                    "or seed accounts, and the offer.")
+        lines = ["# Prospects"] + [pros.render_campaign(c, PROSPECTS) for c in camps]
+        items = PROSPECTS.listing(campaign=campaign, status=status, min_score=min_score)
+        lines += ["", f"## {plural(len(items), 'prospect')}" + (f" (first {limit})" if len(items) > limit else "")]
+        lines += [pros.render_line(p) for p in items[:limit]] or ["(none)"]
+        if PROSPECTS.do_not_contact:
+            lines.append(f"\n{plural(len(PROSPECTS.do_not_contact), 'account')} marked do-not-contact (never proposed again).")
+        return "\n".join(lines)
+
+    @mcp.tool(title="Prospect details", annotations=LOCAL_READ, structured_output=False)
+    def prospect_view(handle: ProspectHandle, platform: ProspectPlatform = None) -> str:
+        """Everything kept about one prospect: profile facts, why it scored so, the campaign's offer and tone, notes
+        and the prepared message. Look at their content before writing (post_analyze on the best post)."""
+        prospect = _prospect(handle, platform)
+        camp = PROSPECTS.campaigns.get(prospect.campaign)
+        return pros.render_prospect(prospect, camp)
+
+    @mcp.tool(
+        title="Save a prepared message",
+        annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False),
+        structured_output=False,
+    )
+    def prospect_save_draft(
+        handle: ProspectHandle,
+        message: Annotated[str, Field(description="The message for this person, 1000 characters at most. It is NOT sent: "
+                                                  "the user sends it themselves.")],
+        platform: ProspectPlatform = None,
+    ) -> str:
+        """Keeps the message written for one prospect (replaces the previous one). Refused if it is almost the same as
+        another prospect's message: each one is written for its person."""
+        prospect = _prospect(handle, platform)
+        try:
+            PROSPECTS.save_draft(prospect, message)
+        except pros.ProspectError as exc:
+            raise ToolError(str(exc)) from exc
+        return (f"Message saved for @{prospect.handle} ({len(prospect.draft or '')} characters, status {prospect.status}). "
+                f"Show it to the user: they send it themselves from {prospect.platform.capitalize()} "
+                f"({prospect.url}), then mark it contacted with prospect_update.")
+
+    @mcp.tool(
+        title="Update a prospect",
+        annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=False),
+        structured_output=False,
+    )
+    def prospect_update(
+        handle: ProspectHandle,
+        status: Annotated[
+            Literal[pros.STATUSES] | None,  # type: ignore[valid-type]
+            Field(description="contacted (message sent by the user), replied, won, lost, or do_not_contact (they said "
+                              "no or asked to be left alone: everything about them is deleted except the handle, so "
+                              "they are never proposed again)."),
+        ] = None,
+        note: Annotated[str, Field(description="Optional short note: what they answered, when to follow up…")] = "",
+        platform: ProspectPlatform = None,
+    ) -> str:
+        """Records what happened with a prospect."""
+        prospect = _prospect(handle, platform)
+        if status is None and not note.strip():
+            raise ToolError("Give a status or a note.")
+        try:
+            PROSPECTS.set_status(prospect, status or prospect.status, note)
+        except pros.ProspectError as exc:
+            raise ToolError(str(exc)) from exc
+        if status == "do_not_contact":
+            return f"@{prospect.handle} will never be proposed again; everything else about them was deleted."
+        return f"@{prospect.handle}: {prospect.status}" + (" (note added)" if note.strip() else "") + "."
+
+    @mcp.tool(
+        title="Export prospects",
+        annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False),
+        structured_output=False,
+    )
+    def prospect_export(
+        folder: Annotated[
+            str | None,
+            Field(description="Folder to write to (Windows paths like C:\\Users\\… are accepted). Default: the "
+                              "server's exports folder."),
+        ] = None,
+        campaign: Annotated[str | None, Field(description="Only this campaign.")] = None,
+        status: Annotated[Literal[pros.STATUSES[:-1]] | None, Field(description="Only this status.")] = None,  # type: ignore[valid-type]
+    ) -> str:
+        """Writes the prospects with their prepared messages to a Markdown file (to read and copy the messages)
+        and a CSV file (for Excel or Google Sheets)."""
+        PROSPECTS.load()
+        if campaign:
+            try:
+                campaign = PROSPECTS.campaign(campaign).name
+            except pros.ProspectError as exc:
+                raise ToolError(str(exc)) from exc
+        target = Path(to_local_path(folder)).expanduser() if folder else SETTINGS.config_dir / "exports"
+        try:
+            md, csv_path, n = pros.export(PROSPECTS, target, campaign, status)
+        except pros.ProspectError as exc:
+            raise ToolError(str(exc)) from exc
+        except OSError as exc:
+            raise ToolError(f"Could not write to {target}: {exc}") from exc
+        return f"{plural(n, 'prospect')} exported:\n- {md}\n- {csv_path}"
+
+
 # --------------------------------------------------------------------------- prompts
 
 
@@ -1217,6 +1535,27 @@ def profile_report(
     )
 
 
+
+if SETTINGS.prospects_enabled:
+
+    @mcp.prompt(title="Prospect research session")
+    def prospect_session(
+        campaign: Annotated[str, Field(description="Campaign name, or a description of who to look for")],
+        count: Annotated[str, Field(description="Profiles to read (default 15)")] = "15",
+    ) -> str:
+        """Finds prospects for a campaign and prepares a personal message for the best ones."""
+        return (
+            f"Prospect research for: {campaign}\n\n"
+            "1. If no campaign matches (prospect_list), create it with prospect_campaign_save; ask me for the offer "
+            "if you don't know it.\n"
+            f"2. prospect_find with the best source for this campaign, count {count}.\n"
+            "3. For the 5 best scores: prospect_view, post_analyze on their best post, then write a message for "
+            "that person and save it with prospect_save_draft.\n"
+            "4. Show me each message with the profile link, so I can send them myself, and tell me who you "
+            "skipped and why."
+        )
+
+
 # --------------------------------------------------------------------------- command line
 
 
@@ -1262,6 +1601,11 @@ def run_check() -> int:
     except PlaylistError as exc:
         ok = False
         print(f"  notebook        UNREADABLE — {exc}")
+    if SETTINGS.prospects_enabled:
+        print(f"  prospects       enabled — {PROSPECTS.path} ({plural(len(PROSPECTS.campaigns), 'campaign')}, "
+              f"{plural(len(PROSPECTS.prospects), 'prospect')})")
+    else:
+        print(f"  prospects       disabled (set {ENV}PROSPECTS=1 to enable)")
     saved = list_accounts(SETTINGS)
     print(f"  accounts        {SETTINGS.accounts_dir}")
     for plat in PLATFORMS:

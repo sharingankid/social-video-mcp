@@ -38,7 +38,7 @@ class GalleryError(Exception):
 class Entry:
     """One message of gallery-dl: a post (directory) or a file (url) with its metadata."""
 
-    kind: str  # "post" or "file"
+    kind: str  # "post", "file", or "link" (a page gallery-dl would open next: an account, a post)
     meta: dict[str, Any]
     url: str | None = None
 
@@ -116,10 +116,10 @@ def with_cookies(cookies: Path | None, attempt: Callable[[str | None], T], *, pr
 
 
 def dump(url: str, cookiefile: str | None, options: dict[str, Any] | None = None,
-         timeout: int = TIMEOUT) -> tuple[list[Entry], list[str]]:
+         timeout: int = TIMEOUT, extra: list[str] | None = None) -> tuple[list[Entry], list[str]]:
     """Metadata only (gallery-dl -j): nothing is downloaded. Returns (entries, warnings).
     Fails only when nothing at all came back: a profile with one broken post still lists the others."""
-    args = ["-j"]
+    args = ["-j", *(extra or [])]
     for key, value in (options or {}).items():
         args += ["-o", f"{key}={_value(value)}"]
     done = _run([*args, url], cookiefile, timeout)
@@ -137,6 +137,9 @@ def dump(url: str, cookiefile: str | None, options: dict[str, Any] | None = None
             entries.append(Entry("post", message[1]))
         elif kind == MSG_URL and len(message) >= 3 and isinstance(message[2], dict):
             entries.append(Entry("file", message[2], str(message[1])))
+        elif kind == MSG_QUEUE and len(message) >= 2:  # an account in a following list, a post in a feed
+            entries.append(Entry("link", message[2] if len(message) >= 3 and isinstance(message[2], dict) else {},
+                                 str(message[1])))
         elif kind == -1 and len(message) >= 2:  # extraction error, reported inside the dump
             detail = message[1] if isinstance(message[1], dict) else {}
             problems.append(str(detail.get("message") or detail.get("error") or message[1]))

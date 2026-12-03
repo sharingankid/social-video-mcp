@@ -25,6 +25,12 @@ uv run social-video-mcp --test "<link>" --account <name>   # reads the link the 
 - **"may have changed its website"** or empty results: `uv lock --upgrade-package gallery-dl && uv sync`.
 - **Check from the terminal**: `uv run social-video-mcp --test <post link>` or `uv run social-video-mcp --test-profile <profile link> --posts 10`.
 
+## Prospect research
+
+- **No `prospect_` tools**: the server was registered without `SOCIAL_VIDEO_MCP_PROSPECTS=1` in its `env` (see [Prospect research](prospects.md#enable-it)), or Claude Code was not restarted.
+- **"Stopped after 3 failures in a row"**: the site is limiting the reading account. Wait a few hours and run again with a smaller `count`.
+- **Hashtags or seeds find nothing**: Instagram only shows them to a logged-in account; export the account's cookies again.
+
 ## Transcription
 
 - **NVIDIA GPU, `libcudnn` / `libcublas` error**: the server falls back to CPU by itself. For the GPU, install cuDNN 9 and cuBLAS 12, or force `SOCIAL_VIDEO_MCP_WHISPER_DEVICE=cpu`.
