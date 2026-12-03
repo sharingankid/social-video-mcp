@@ -24,14 +24,14 @@ Instagram only shows hashtags, followed accounts and profiles to a logged-in acc
 
    > Create a prospect campaign "nail artists Toulouse" on Instagram: city Toulouse, words ongles, nail, prothésiste, hashtags nailstoulouse and onglestoulouse, 300 to 20,000 followers, tone "tu". My offer: a one-page website with online booking, 290 €, delivered in a week.
 
-2. **Finding** reads profiles at a person's pace (a few seconds between two, 40 at most per run) and scores each one, with the reasons:
+2. **Finding** reads profiles at a person's pace (20 to 30 seconds per profile on Instagram, 40 at most per run, 10 by default) and scores each one, with the reasons:
 
-   > Find 15 prospects for "nail artists Toulouse" from the hashtags.
+   > Find 10 prospects for "nail artists Toulouse" from the accounts @nails__by_lu follows.
 
    | Source | Instagram | TikTok |
    |---|---|---|
-   | `hashtags` | the latest posts of the campaign's hashtags | — |
-   | `seeds` | accounts followed by the campaign's seed accounts (a supplier, a school, a big account of the niche) | — |
+   | `seeds` | accounts followed by the campaign's seed accounts: a supplier, a school, or a prospect who follows her peers. **The best source.** Accounts whose name carries a niche word are read first | — |
+   | `hashtags` | the latest posts of the campaign's hashtags. **Instagram refuses this to gallery-dl since late 2026 (error 404)**: the server says so, use `seeds` | — |
    | `saved` | the authors of the reading account's saved posts | the authors of its favorites |
    | `liked` | — | the authors of the videos it liked |
    | `handles` | a list you give | a list you give |
@@ -51,9 +51,9 @@ The `prospect_session` prompt runs steps 1 to 3 in one go.
 | Points | When |
 |---|---|
 | +2 / −3 | the city appears in the bio, the captions or the places tagged / it does not |
-| up to +2 / −2 | niche words found / none |
+| up to +2 / −5 | niche words found / none (probably not in the niche) |
 | +2 / −2 | no website of their own (no link, a booking tool like Fresha or Planity, a link page, WhatsApp) / a website of their own |
-| +1 / −2 | a post in the last 30 days / no post for longer than the campaign allows |
+| +1 / −2 / −4 | a post in the last 30 days / no post for longer than the campaign allows / none for 6 months (probably no longer active) |
 | +1 / −1 | followers in the campaign's range / outside it |
 | +1 | prices shown in the captions |
 | +1 | engaged audience: median likes at least 2 % of the followers |

@@ -57,6 +57,17 @@ class ProspectError(Exception):
     """Readable error, returned to the user as is."""
 
 
+def mentions(folded_text: str, word: str) -> bool:
+    """A niche word in an already folded text. Short words (nail, gel) must start a word, so that "angel" or
+    "snail" do not count; longer ones may sit inside a hashtag or a handle (barbienails, ongleriedulac)."""
+    w = fold(word)
+    if not w:
+        return False
+    if len(w) <= 4:
+        return re.search(r"(?<![a-z0-9])" + re.escape(w), folded_text) is not None
+    return w in folded_text
+
+
 def fold(text: str) -> str:
     """Lower case, no accents, single spaces: for matching cities, niches and names."""
     plain = unicodedata.normalize("NFKD", text or "")
@@ -300,6 +311,7 @@ class Candidate:
     handle: str
     source: str
     seen: int = 1
+    hint: str = ""  # what the list already says about them (username, name): used to read the likeliest first
 
 
 def pause_seconds() -> float:
@@ -321,7 +333,7 @@ def discover(campaign: Campaign, source: str, cookies: Path | None, store: Prosp
     notes: list[str] = []
     skipped: list[str] = []
 
-    def add(handle: Any, label: str) -> None:
+    def add(handle: Any, label: str, hint: str = "") -> None:
         name = str(handle or "").strip().lstrip("@")
         if not name or not _HANDLE.fullmatch(name) or (me and name.casefold() == me.casefold()):
             return
@@ -332,7 +344,7 @@ def discover(campaign: Campaign, source: str, cookies: Path | None, store: Prosp
         if key in store.do_not_contact:
             skipped.append(name)
         elif source == "handles" or not store.known(platform, name):  # a list given by the user is read again
-            found[name.casefold()] = Candidate(name, label)
+            found[name.casefold()] = Candidate(name, label, hint=f"{name} {hint}")
 
     def dump(url: str, options: dict[str, Any], extra: list[str] | None = None) -> list[gallery.Entry]:
         def attempt(cookiefile: str | None) -> tuple[list[gallery.Entry], list[str]]:
@@ -340,7 +352,12 @@ def discover(campaign: Campaign, source: str, cookies: Path | None, store: Prosp
         try:
             entries, warnings = gallery.with_cookies(cookies, attempt, prefer_cookies=True)
         except gallery.Failed as exc:
-            notes.append(f"{url}: {gallery.explain(exc, url).splitlines()[0]}")
+            if "/explore/tags/" in url and ("404" in str(exc) or "not found" in str(exc).lower() or not str(exc).strip()):
+                notes.append(f"{url}: Instagram no longer lists this hashtag's posts to gallery-dl (it answers 404). "
+                             "Use the seeds source (accounts followed by a supplier, a school, or a prospect who "
+                             "follows her peers), saved, or handles.")
+            else:
+                notes.append(f"{url}: {gallery.explain(exc, url).splitlines()[0]}")
             return []
         notes.extend(warnings[:2])
         return entries
@@ -350,7 +367,9 @@ def discover(campaign: Campaign, source: str, cookies: Path | None, store: Prosp
             if e.kind != "post":
                 continue
             author = e.meta.get("author") if isinstance(e.meta.get("author"), dict) else {}
-            add(e.meta.get("username") or author.get("uniqueId") or e.meta.get("user"), label)
+            add(e.meta.get("username") or author.get("uniqueId") or e.meta.get("user"), label,
+                " ".join(str(x or "") for x in (e.meta.get("fullname"), author.get("nickname"), author.get("signature"),
+                                                e.meta.get("description") or e.meta.get("desc"))))
 
     posts = max(limit * 2, 20)
     if source == "handles":
@@ -375,7 +394,8 @@ def discover(campaign: Campaign, source: str, cookies: Path | None, store: Prosp
             seed = seed.lstrip("@").strip()
             for e in dump(f"https://www.instagram.com/{seed}/following/", {}, ["--child-range", "1-300"]):
                 if e.kind == "link" and not e.meta.get("is_private"):
-                    add(e.meta.get("username") or e.url.rstrip("/").split("/")[-1], f"followed by @{seed}")
+                    add(e.meta.get("username") or e.url.rstrip("/").split("/")[-1], f"followed by @{seed}",
+                        str(e.meta.get("full_name") or ""))
             _pause()
     elif source in ("saved", "liked"):
         if not me:
@@ -387,7 +407,14 @@ def discover(campaign: Campaign, source: str, cookies: Path | None, store: Prosp
                               {"tiktok-range": f"1-{posts}", "audio": False}), f"your {source} posts")
     if skipped:
         notes.append(f"{len(skipped)} account(s) skipped: they asked not to be contacted")
-    ranked = sorted(found.values(), key=lambda c: -c.seen)
+    words = [k for k in campaign.keywords + [campaign.city] if fold(k)]
+
+    def likely(c: Candidate) -> tuple[int, int]:
+        # Niche words or the city in their name first (a following list mixes friends, brands and peers).
+        text = fold(c.hint.replace("_", " ").replace(".", " "))
+        return (-sum(1 for w in words if mentions(text, w)), -c.seen)
+
+    ranked = sorted(found.values(), key=likely)
     if not ranked and not notes:
         notes.append("nothing new: every account found is already in the list or marked do-not-contact")
     return ranked[:limit], notes
@@ -465,14 +492,14 @@ def score(p: Prospect, profile: Profile, campaign: Campaign, now: float) -> tupl
         else:
             points -= 3
             why.append(f"-3 nothing links it to {campaign.city}")
-    hits = [k for k in campaign.keywords if fold(k) and fold(k) in text]
+    hits = [k for k in campaign.keywords if mentions(text, k)]
     if campaign.keywords:
         if hits:
             points += min(2, len(hits))
             why.append(f"+{min(2, len(hits))} niche: {', '.join(hits[:3])}")
         else:
-            points -= 2
-            why.append("-2 none of the niche words")
+            points -= 5
+            why.append("-5 none of the niche words: probably not in the niche")
     if p.link_kind == "website":
         points -= 2
         why.append(f"-2 already has a website ({p.link_label})")
@@ -484,6 +511,9 @@ def score(p: Prospect, profile: Profile, campaign: Campaign, now: float) -> tupl
         if days <= 30:
             points += 1
             why.append("+1 posted in the last 30 days")
+        elif days > max(180, 2 * campaign.max_inactive_days):
+            points -= 4
+            why.append(f"-4 no post for {days:.0f} days: probably no longer active")
         elif days > campaign.max_inactive_days:
             points -= 2
             why.append(f"-2 no post for {days:.0f} days")

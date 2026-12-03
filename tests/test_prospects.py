@@ -64,6 +64,13 @@ def test_classify_link(link, bio, expected):
     assert pros.classify_link(link, bio) == expected
 
 
+def test_niche_words():
+    text = pros.fold("Angel Lashes 🦋 snail farm | #barbienails Toulouse, pose gel X")
+    assert pros.mentions(text, "gel") and pros.mentions(text, "nails") and pros.mentions(text, "lash")
+    assert not pros.mentions(pros.fold("Angel snail"), "gel") and not pros.mentions(pros.fold("snail"), "nail")
+    assert not pros.mentions(text, "")
+
+
 def test_prices_and_fold():
     assert pros._prices(["Gel X 55€", "remplissage 45 € ", "pose 85 euros", "en 2026", "TVA 20%", "1 €"]) == [45, 55, 85]
     assert pros.fold("  Prothésiste   ONGULAIRE ") == "prothesiste ongulaire"
@@ -167,12 +174,23 @@ def test_discover_hashtags_skips_me_known_and_dnc(world):
     assert "--cookies" in call and "max-posts=20" in call
 
 
+def test_discover_closed_hashtag_says_what_to_use_instead(world):
+    settings, cookies, _ = world
+    store = pros.ProspectStore(settings)
+    found, notes = pros.discover(_campaign(hashtags=["closedtag", "nailstoulouse"]), "hashtags", cookies, store, 10,
+                                 me="devoratechfr")
+    assert "nails_lu" in [c.handle for c in found]  # the other hashtag still works
+    assert any("closedtag" in n and "no longer lists" in n and "seeds" in n for n in notes)
+
+
 def test_discover_seeds_and_saved(world):
     settings, cookies, log = world
     store = pros.ProspectStore(settings)
     store.do_not_contact["instagram:nails_dnc"] = 1.0
     found, _ = pros.discover(_campaign(), "seeds", cookies, store, 10, me="devoratechfr")
     assert [c.handle for c in found] == ["nails_lea", "nails_lu"]  # the private account is left out
+    found, _ = pros.discover(_campaign(keywords=["lu"]), "seeds", cookies, store, 10, me="devoratechfr")
+    assert [c.handle for c in found] == ["nails_lu", "nails_lea"]  # the niche word in the name: read first
     assert found[0].source == "followed by @supplier"
     call = next(c for c in _calls(log) if any("/following" in a for a in c))
     assert call[call.index("--child-range") + 1] == "1-300"
