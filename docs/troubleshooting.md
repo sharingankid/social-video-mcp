@@ -18,6 +18,13 @@ uv run social-video-mcp --test "<link>" --account <name>   # reads the link the 
 - **YouTube: missing JavaScript runtime**: install `deno` or `node`.
 - **A public video asks for a login**: add an account for that platform; it is used as a fallback.
 
+## Photos, carousels and profiles
+
+- **Instagram: "requires being logged in"**: Instagram only shows posts and profiles to a logged-in account. Add an Instagram account (or export its cookies again).
+- **TikTok profile is slow**: gallery-dl reads one page per post. Lower `posts`, or wait.
+- **"may have changed its website"** or empty results: `uv lock --upgrade-package gallery-dl && uv sync`.
+- **Check from the terminal**: `uv run social-video-mcp --test <post link>` or `uv run social-video-mcp --test-profile <profile link> --posts 10`.
+
 ## Transcription
 
 - **NVIDIA GPU, `libcudnn` / `libcublas` error**: the server falls back to CPU by itself. For the GPU, install cuDNN 9 and cuBLAS 12, or force `SOCIAL_VIDEO_MCP_WHISPER_DEVICE=cpu`.

@@ -2,11 +2,11 @@
 
 # social-video-mcp
 
-**Let Claude watch, transcribe and summarize TikTok, Instagram and YouTube videos and playlists.**
+**Let Claude watch, transcribe and summarize TikTok, Instagram and YouTube videos, carousels, playlists and whole profiles.**
 
 An MCP server and a Claude skill. No API key: the server fetches the material, Claude writes the summary.
 
-![Python](https://img.shields.io/badge/python-3670A0?style=for-the-badge&logo=python&logoColor=ffdd54) ![MCP](https://img.shields.io/badge/MCP-000000?style=for-the-badge&logo=modelcontextprotocol&logoColor=white) ![Claude](https://img.shields.io/badge/Claude-D97757?style=for-the-badge&logo=claude&logoColor=white) ![Version](https://img.shields.io/badge/version-2.0.0-2ea44f?style=for-the-badge) ![License](https://img.shields.io/badge/license-MIT-blue?style=for-the-badge)
+![Python](https://img.shields.io/badge/python-3670A0?style=for-the-badge&logo=python&logoColor=ffdd54) ![MCP](https://img.shields.io/badge/MCP-000000?style=for-the-badge&logo=modelcontextprotocol&logoColor=white) ![Claude](https://img.shields.io/badge/Claude-D97757?style=for-the-badge&logo=claude&logoColor=white) ![Version](https://img.shields.io/badge/version-2.1.0-2ea44f?style=for-the-badge) ![License](https://img.shields.io/badge/license-MIT-blue?style=for-the-badge)
 
 ![TikTok](https://img.shields.io/badge/TikTok-%23000000.svg?style=for-the-badge&logo=TikTok&logoColor=white) ![Instagram](https://img.shields.io/badge/Instagram-%23E4405F.svg?style=for-the-badge&logo=Instagram&logoColor=white) ![YouTube](https://img.shields.io/badge/YouTube-%23FF0000.svg?style=for-the-badge&logo=YouTube&logoColor=white)
 
@@ -16,14 +16,16 @@ An MCP server and a Claude skill. No API key: the server fetches the material, C
 
 | Branch | Version | |
 |---|---|---|
-| [`main`](https://github.com/sharingankid/social-video-mcp/tree/main) | 1.1.2 | Reads and summarizes. Sends nothing. |
-| [`v2-messaging`](https://github.com/sharingankid/social-video-mcp/tree/v2-messaging) | 2.0.0 | Same, plus optional Instagram and TikTok direct messages, confirmed one by one. |
+| [`main`](https://github.com/sharingankid/social-video-mcp/tree/main) | 1.2.0 | Reads and summarizes: videos, photos, carousels, playlists, profiles. Sends nothing. |
+| [`v2-messaging`](https://github.com/sharingankid/social-video-mcp/tree/v2-messaging) | 2.1.0 | Same, plus optional Instagram and TikTok direct messages, confirmed one by one. |
 
 You are on **`v2-messaging`**.
 
 ## Features
 
 - **One video**: author, stats and engagement, timestamped transcript (the site's subtitles, or local Whisper on GPU or CPU), key frames starting with the hook.
+- **Photos and carousels**: Instagram posts and TikTok photo posts, every image handed to Claude (it reads the text on them), plus the transcript of the videos inside a carousel.
+- **Whole profiles**: bio and audience, the latest posts with their numbers, posting rhythm, typical reach, engagement, best formats, days and hashtags, then the best posts in depth.
 - **Playlists**: TikTok collections and playlists, YouTube playlists and channels, Instagram saved posts. Save them under a name, then ask "summarize my Ecom playlist".
 - **Several accounts** per platform for private content. Cookies stay on your computer and never go through the conversation.
 - **Direct messages (opt-in)**: one Instagram or TikTok message, to one person, from one of your accounts. You confirm every message; daily cap and anti-bulk rules built in. [Details](docs/messaging.md)
@@ -52,6 +54,8 @@ Then, in Claude Code:
 | Tool | What it does |
 |---|---|
 | `video_analyze` | Metadata, transcript and key frames of one video |
+| `post_analyze` | Every photo of an Instagram post or carousel, or of a TikTok photo post |
+| `profile_analyze` | A whole profile: bio, audience, latest posts, statistics, best posts in depth |
 | `video_info` | Metadata and stats only |
 | `video_transcribe` | Transcript only |
 | `playlist_read` | Lists the videos of a playlist |
@@ -65,13 +69,14 @@ Then, in Claude Code:
 [`skills/social-video/SKILL.md`](skills/social-video/SKILL.md) tells Claude when to use each tool, which account to pick and how to write the summaries, plus the confirmation rules for direct messages. It works with the MCP server above.
 
 - **Claude Code**: `mkdir -p ~/.claude/skills && cp -r skills/social-video ~/.claude/skills/`
-- **Claude app**: download [`social-video-skill-v2.0.0.zip`](https://github.com/sharingankid/social-video-mcp/releases/download/v2.0.0/social-video-skill-v2.0.0.zip) and upload it in **Customize > Skills** (**+** > **Create skill** > **Upload a skill**). Skills enabled there also load in Claude Code when you sign in with the same account.
+- **Claude app**: download [`social-video-skill-v2.1.0.zip`](https://github.com/sharingankid/social-video-mcp/releases/download/v2.1.0/social-video-skill-v2.1.0.zip) and upload it in **Customize > Skills** (**+** > **Create skill** > **Upload a skill**). Skills enabled there also load in Claude Code when you sign in with the same account.
 
 ## Documentation
 
 - [Installation](docs/installation.md): Claude Code, Claude desktop app, WSL
 - [Accounts](docs/accounts.md): several accounts per platform, cookie safety
 - [Exporting cookies](docs/export-cookies/README.md): step by step, with a browser extension
+- [Photos, carousels and profiles](docs/posts-and-profiles.md): what is read, statistics, limits
 - [Playlists](docs/playlists.md): collections, playlists, link lists, the notebook
 - [Direct messages](docs/messaging.md): enabling, confirmation, limits
 - [Configuration](docs/configuration.md): environment variables
@@ -80,7 +85,8 @@ Then, in Claude Code:
 
 ## Limits
 
-- Reading goes through [yt-dlp](https://github.com/yt-dlp/yt-dlp), not official APIs: it can break when a site changes. Photo carousels are not supported.
+- Reading goes through [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [gallery-dl](https://github.com/mikf/gallery-dl), not official APIs: it can break when a site changes.
+- Instagram posts and profiles need a saved Instagram account, and Instagram gives no view or comment counts for them.
 - For personal use, with your own accounts: analyze videos, do not republish them.
 - Messages are sent through the sites' web pages, like a person would. Automated sending is against Instagram's and TikTok's terms: keep it personal, a few messages a day. This is not a prospecting tool.
 
@@ -92,4 +98,4 @@ Then, in Claude Code:
 
 ## License
 
-[MIT](LICENSE) © 2026 Kevin Rigal
+[MIT](LICENSE) © 2026 Kevin Rigal. gallery-dl (GPL-2.0) is installed as a dependency and run as a separate program, never imported.

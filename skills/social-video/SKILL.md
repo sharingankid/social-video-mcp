@@ -1,11 +1,11 @@
 ---
 name: social-video
-description: Summarizes, breaks down and compares TikTok, Instagram and YouTube videos and playlists with the social-video MCP server, across several accounts, and sends confirmed Instagram or TikTok direct messages when that option is enabled. Use it whenever the user gives a link to a video, reel, Short, collection or playlist, mentions "my collection", "my saved posts", "my favorites" or "my playlist", or asks to message someone on Instagram or TikTok.
+description: Summarizes, breaks down and compares TikTok, Instagram and YouTube videos, photo posts, carousels, playlists and whole profiles with the social-video MCP server, across several accounts, and sends confirmed Instagram or TikTok direct messages when that option is enabled. Use it whenever the user gives a link to a video, reel, Short, post, carousel, collection, playlist or profile, asks to analyze an account or a creator, mentions "my collection", "my saved posts", "my favorites" or "my playlist", or asks to message someone on Instagram or TikTok.
 ---
 
 # Social video: TikTok, Instagram, YouTube
 
-This skill relies on the `social-video` MCP server (tools named `mcp__social-video__*`). The server summarizes nothing: it returns a video's metadata, its timestamped transcript and key frames. You write the summary.
+This skill relies on the `social-video` MCP server (tools named `mcp__social-video__*`). The server summarizes nothing: it returns metadata, timestamped transcripts, key frames, photos and profile statistics. You write the summary.
 
 If the `mcp__social-video__*` tools are not available, say so and point to the repository's README for installation. Do not try to download the videos some other way.
 
@@ -16,6 +16,8 @@ Write your answer in the user's language, whatever the language of the video or 
 | Request | Tool |
 |---|---|
 | Summarize or break down a video (link or local file) | `video_analyze` |
+| An Instagram post (`/p/`), a carousel, a TikTok photo post (`/photo/`) | `post_analyze` |
+| Analyze an account, a creator, a channel, "what works on this profile" | `profile_analyze` |
 | Only a video's numbers | `video_info` |
 | Only what is said | `video_transcribe` |
 | "My X playlist", "my X collection", without a link | `playlists`, then `playlist_read` with the name |
@@ -51,6 +53,27 @@ Some lists do not go through the server: Instagram saved posts (`/saved/`), and 
 4. To extend it later: same call with the new links and `append=true`.
 
 A link-list playlist is then read and analyzed like any other, by its name.
+
+## Photo posts and carousels
+
+`post_analyze` returns every photo as an image. Read them all: on a carousel, the message is usually written on the slides themselves, not in the caption. `video_analyze` hands post links over by itself, so either tool is fine.
+
+For a carousel, write: the topic and promise (first slide = the hook), the message slide by slide in short, the call to action (often the last slide), the visual style (layout, fonts, colors, photos vs text), then the numbers. Quote the text of the slides faithfully; mark "(unreadable)" what you cannot read.
+
+Instagram only shows posts to a logged-in account: if the server says so, the user needs a saved Instagram account.
+
+## Analyzing a profile
+
+`profile_analyze` reads the latest posts (30 by default, `posts` up to 100) and looks at the best ones in depth (`details`, 3 by default, up to 5). On TikTok it reads one page per post: it can take a minute, tell the user. Instagram needs a saved account and gives no views or comments; YouTube channel lists give approximate dates and views only. Say which numbers are missing rather than filling them in.
+
+Structure:
+1. **Who it is**: niche, audience size, positioning, what the bio promises.
+2. **Content**: recurring themes and formats (videos, carousels, photos), with examples from the list.
+3. **Numbers**: typical reach (medians, not the best post), engagement, rhythm, reach compared with the follower count.
+4. **What works**: what the best posts have in common (topic, hook, format, length, day), relying on the in-depth posts.
+5. **Ideas**: 3 to 5 concrete takeaways.
+
+Medians describe a typical post; one viral post makes the mean meaningless. Pinned posts are often old: the server flags them.
 
 ## Analyzing a list
 
@@ -99,4 +122,4 @@ The limits exist because Instagram and TikTok restrict accounts that send many s
 
 ## What the server does not do
 
-It does not publish: no upload, no comment, no like. Its only outgoing action is the confirmed direct message above, when enabled. To publish or schedule posts, point to the connectors made for that if the user has them (vidIQ, Metricool). Photo posts (carousels) are not supported.
+It does not publish: no upload, no comment, no like. Its only outgoing action is the confirmed direct message above, when enabled. To publish or schedule posts, point to the connectors made for that if the user has them (vidIQ, Metricool).
