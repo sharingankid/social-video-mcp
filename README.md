@@ -27,7 +27,7 @@ You are on **`main`**.
 - **Photos and carousels**: Instagram posts and TikTok photo posts, every image handed to Claude (it reads the text on them), plus the transcript of the videos inside a carousel.
 - **Whole profiles**: bio and audience, the latest posts with their numbers, posting rhythm, typical reach, engagement, best formats, days and hashtags, then the best posts in depth.
 - **Playlists**: TikTok collections and playlists, YouTube playlists and channels, Instagram saved posts. Save them under a name, then ask "summarize my Ecom playlist".
-- **Several accounts** per platform for private content. Cookies stay on your computer and never go through the conversation.
+- **Several accounts** per platform: you pick which one reads each request ("analyze this profile with my pro account"). Cookies stay on your computer and never go through the conversation.
 
 ## Quick start
 

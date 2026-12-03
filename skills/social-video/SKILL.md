@@ -36,6 +36,7 @@ A public video is read without an account: only pass the `account` parameter for
 2. Otherwise leave `account` empty: the server uses the account attached to the saved playlist, or the platform's default account.
 3. If the server answers that several accounts exist, call `accounts` and ask which one to use. Do not choose for the user: every read engages a real account.
 4. When you save a private playlist, set `account` so it is picked up automatically afterwards.
+5. The same goes for every tool, analysis included: "analyze this profile with my pro account" means `profile_analyze` with `account="pro"`. A private profile or post can only be read by an account that has access to it.
 
 Cookies never go through the conversation:
 - never ask the user to paste or send a cookie file, and if they send one, tell them to log out of the site to revoke the session, then export again;
