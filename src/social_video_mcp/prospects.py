@@ -43,7 +43,7 @@ BOOKING = {
     "booksy.com": "Booksy", "setmore.com": "Setmore", "calendly.com": "Calendly", "simplybook": "SimplyBook",
     "vagaro.com": "Vagaro", "zenchef": "Zenchef", "salonkee": "Salonkee", "doctolib.fr": "Doctolib",
     "iarabeauty": "Iara", "iara.app": "Iara", "rdv360": "RDV360", "clicrdv": "ClicRDV", "agendize": "Agendize",
-    "uala.": "Uala",
+    "uala.": "Uala", "dikidi.": "Dikidi",
 }
 LINK_PAGES = {
     "linktr.ee": "Linktree", "beacons.ai": "Beacons", "linkin.bio": "Linkin.bio", "lnk.bio": "Lnk.bio",
@@ -52,6 +52,8 @@ LINK_PAGES = {
     "allmylinks": "AllMyLinks", "snipfeed": "Snipfeed", "linkr.bio": "Linkr", "flowcode": "Flowcode",
 }
 MESSAGING = {"wa.me": "WhatsApp", "whatsapp.com": "WhatsApp", "m.me": "Messenger", "t.me": "Telegram"}
+SHORT_LINKS = ("bit.ly", "urls.fr", "tinyurl.com", "t.ly", "cutt.ly", "rb.gy", "shorturl.at", "is.gd", "ow.ly",
+               "tiny.cc", "goo.gl", "s.id")  # where they lead is unknown: neither a website nor not one
 SOCIAL = ("instagram.com", "tiktok.com", "facebook.com", "fb.com", "youtube.com", "youtu.be", "snapchat.com",
           "pinterest.", "x.com", "twitter.com", "threads.net")
 
@@ -443,9 +445,11 @@ def classify_link(link: str | None, bio: str | None = None) -> tuple[str, str | 
             for needle, label in table.items():
                 if needle in url:
                     return kind, label
+        host = urllib.parse.urlsplit(url if "://" in url else "https://" + url).hostname or ""
+        if host.removeprefix("www.") in SHORT_LINKS:
+            return "short_link", host.removeprefix("www.")
         if any(s in url for s in SOCIAL) or website:
             continue
-        host = urllib.parse.urlsplit(url if "://" in url else "https://" + url).hostname or ""
         if "." in host and not host.endswith((".jpg", ".png")):
             website = host.removeprefix("www.")
     return ("website", website) if website else ("none", None)
@@ -509,6 +513,8 @@ def score(p: Prospect, profile: Profile, campaign: Campaign, now: float) -> tupl
     if p.link_kind == "website":
         points -= 2
         why.append(f"-2 already has a website ({p.link_label})")
+    elif p.link_kind == "short_link":
+        why.append(f"+0 shortened link ({p.link_label}): open it to see whether it is a website")
     else:
         points += 2
         why.append("+2 no website of their own" + (f" (link: {p.link_label})" if p.link_label else " (no link)"))
