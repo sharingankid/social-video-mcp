@@ -1731,7 +1731,7 @@ wheels = [
 
 [[package]]
 name = "social-video-mcp"
-version = "2.2.1"
+version = "2.2.2"
 source = { editable = "." }
 dependencies = [
     { name = "faster-whisper" },

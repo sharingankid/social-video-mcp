@@ -6,7 +6,7 @@
 
 An MCP server and a Claude skill. No API key: the server fetches the material, Claude writes the summary.
 
-![Python](https://img.shields.io/badge/python-3670A0?style=for-the-badge&logo=python&logoColor=ffdd54) ![MCP](https://img.shields.io/badge/MCP-000000?style=for-the-badge&logo=modelcontextprotocol&logoColor=white) ![Claude](https://img.shields.io/badge/Claude-D97757?style=for-the-badge&logo=claude&logoColor=white) ![Version](https://img.shields.io/badge/version-2.2.1-2ea44f?style=for-the-badge) ![License](https://img.shields.io/badge/license-MIT-blue?style=for-the-badge)
+![Python](https://img.shields.io/badge/python-3670A0?style=for-the-badge&logo=python&logoColor=ffdd54) ![MCP](https://img.shields.io/badge/MCP-000000?style=for-the-badge&logo=modelcontextprotocol&logoColor=white) ![Claude](https://img.shields.io/badge/Claude-D97757?style=for-the-badge&logo=claude&logoColor=white) ![Version](https://img.shields.io/badge/version-2.2.2-2ea44f?style=for-the-badge) ![License](https://img.shields.io/badge/license-MIT-blue?style=for-the-badge)
 
 ![TikTok](https://img.shields.io/badge/TikTok-%23000000.svg?style=for-the-badge&logo=TikTok&logoColor=white) ![Instagram](https://img.shields.io/badge/Instagram-%23E4405F.svg?style=for-the-badge&logo=Instagram&logoColor=white) ![YouTube](https://img.shields.io/badge/YouTube-%23FF0000.svg?style=for-the-badge&logo=YouTube&logoColor=white)
 
@@ -16,8 +16,8 @@ An MCP server and a Claude skill. No API key: the server fetches the material, C
 
 | Branch | Version | |
 |---|---|---|
-| [`main`](https://github.com/sharingankid/social-video-mcp/tree/main) | 1.3.1 | Reads and summarizes: videos, photos, carousels, playlists, profiles; prospect research with prepared messages. Sends nothing. |
-| [`v2-messaging`](https://github.com/sharingankid/social-video-mcp/tree/v2-messaging) | 2.2.1 | Same, plus optional Instagram and TikTok direct messages, confirmed one by one. |
+| [`main`](https://github.com/sharingankid/social-video-mcp/tree/main) | 1.3.2 | Reads and summarizes: videos, photos, carousels, playlists, profiles; prospect research with prepared messages. Sends nothing. |
+| [`v2-messaging`](https://github.com/sharingankid/social-video-mcp/tree/v2-messaging) | 2.2.2 | Same, plus optional Instagram and TikTok direct messages, confirmed one by one. |
 
 You are on **`v2-messaging`**.
 
@@ -71,7 +71,7 @@ Then, in Claude Code:
 [`skills/social-video/SKILL.md`](skills/social-video/SKILL.md) tells Claude when to use each tool, which account to pick and how to write the summaries, plus the confirmation rules for direct messages. It works with the MCP server above.
 
 - **Claude Code**: `mkdir -p ~/.claude/skills && cp -r skills/social-video ~/.claude/skills/`
-- **Claude app**: download [`social-video-skill-v2.2.1.zip`](https://github.com/sharingankid/social-video-mcp/releases/download/v2.2.1/social-video-skill-v2.2.1.zip) and upload it in **Customize > Skills** (**+** > **Create skill** > **Upload a skill**). Skills enabled there also load in Claude Code when you sign in with the same account.
+- **Claude app**: download [`social-video-skill-v2.2.2.zip`](https://github.com/sharingankid/social-video-mcp/releases/download/v2.2.2/social-video-skill-v2.2.2.zip) and upload it in **Customize > Skills** (**+** > **Create skill** > **Upload a skill**). Skills enabled there also load in Claude Code when you sign in with the same account.
 
 ## Documentation
 

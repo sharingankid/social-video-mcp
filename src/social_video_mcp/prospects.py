@@ -34,7 +34,7 @@ MAX_FIND = 40  # profiles read in one search
 NEVER_CONTACTED_DAYS = 90  # a prospect never contacted is forgotten after this
 KEEP_DAYS = 3 * 365  # a contacted prospect is forgotten 3 years after the last change (CNIL guidance)
 DAY = 86400
-SIMILARITY_LIMIT = 0.85  # a draft this close to another prospect's draft is a template, not a message
+SIMILARITY_LIMIT = 0.75  # words in common, in order: a draft this close to another one is a template, not a message
 _PRICE = re.compile(r"(?<![\d.,])(\d{2,4})(?:[.,]\d{2})?\s?(?:€|eur\b|euros?\b)", re.IGNORECASE)
 _HANDLE = re.compile(r"[A-Za-z0-9._-]{1,40}")
 
@@ -256,7 +256,10 @@ class ProspectStore:
         for other in self.prospects.values():
             if other.key == prospect.key or not other.draft:
                 continue
-            ratio = difflib.SequenceMatcher(None, mine, _comparable(other.draft, other)).ratio()
+            # Word by word, without difflib's "junk" heuristic: on long texts it ignores every frequent letter
+            # and two near-identical messages would look different.
+            ratio = difflib.SequenceMatcher(None, mine.split(), _comparable(other.draft, other).split(),
+                                            autojunk=False).ratio()
             if ratio >= SIMILARITY_LIMIT:
                 raise ProspectError(
                     f"This message is {ratio:.0%} the same as the one prepared for @{other.handle}: it reads like a "
