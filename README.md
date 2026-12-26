@@ -90,7 +90,7 @@ Full guide: [Direct messages](docs/messaging.md).
 [`skills/social-video/SKILL.md`](skills/social-video/SKILL.md) tells Claude when to use each tool, which account to pick and how to write the summaries, plus the confirmation rules for direct messages. It works with the MCP server above.
 
 - **Claude Code**: `mkdir -p ~/.claude/skills && cp -r skills/social-video ~/.claude/skills/`
-- **Claude app**: download [`social-video-skill-v2.3.0.zip`](https://github.com/sharingankid/social-video-mcp/releases/download/v2.3.0/social-video-skill-v2.3.0.zip) and upload it in **Customize > Skills** (**+** > **Create skill** > **Upload a skill**). Skills enabled there also load in Claude Code when you sign in with the same account.
+- **Claude app**: download [`social-video-skill-v2.2.4.zip`](https://github.com/sharingankid/social-video-mcp/releases/download/v2.2.4/social-video-skill-v2.2.4.zip) and upload it in **Customize > Skills** (**+** > **Create skill** > **Upload a skill**). Skills enabled there also load in Claude Code when you sign in with the same account.
 
 ## Documentation
 
