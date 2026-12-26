@@ -11,7 +11,7 @@ Add `SOCIAL_VIDEO_MCP_PROSPECTS` to the server's `env`:
 ```bash
 claude mcp remove social-video --scope user
 claude mcp add-json --scope user social-video \
-  "{\"type\":\"stdio\",\"command\":\"$HOME/social-video-mcp/.venv/bin/social-video-mcp\",\"env\":{\"SOCIAL_VIDEO_MCP_PROSPECTS\":\"1\"}}"
+  "{\"type\":\"stdio\",\"command\":\"$HOME/social-video-mcp/.venv/bin/social-video-mcp\",\"env\":{\"SOCIAL_VIDEO_MCP_MESSAGING\":\"1\",\"SOCIAL_VIDEO_MCP_PROSPECTS\":\"1\"}}"
 
 SOCIAL_VIDEO_MCP_PROSPECTS=1 uv run social-video-mcp --check     # "prospects  enabled"
 ```
@@ -68,7 +68,7 @@ Private accounts are skipped (and not read again for 90 days). The score is a so
 - **No templates**: a message sharing more than 75 % of its words, in the same order, with another prospect's is refused (names aside).
 - **Businesses only**: a trade, a shop, a creator selling a service. Private individuals and anyone who may be under 18 are skipped.
 - **No means no**: `prospect_update` with `do_not_contact` deletes everything about them except their handle, so they are never proposed again.
-- **You send, by hand, a few a day.** Instagram and TikTok restrict accounts that send many similar messages to strangers.
+- **You send, by hand, a few a day.** Instagram and TikTok restrict accounts that send many similar messages to strangers. `message_send` refuses prospect messages.
 
 ## Data kept
 

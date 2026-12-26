@@ -1,6 +1,6 @@
 ---
 name: social-video
-description: Summarizes, breaks down and compares TikTok, Instagram and YouTube videos, photo posts, carousels, playlists and whole profiles with the social-video MCP server, across several accounts. Use it whenever the user gives a link to a video, reel, Short, post, carousel, collection, playlist or profile, asks to analyze an account or a creator, mentions "my collection", "my saved posts", "my favorites" or "my playlist", or asks to find prospects or clients on Instagram or TikTok and prepare messages for them.
+description: Summarizes, breaks down and compares TikTok, Instagram and YouTube videos, photo posts, carousels, playlists and whole profiles with the social-video MCP server, across several accounts, and sends confirmed Instagram or TikTok direct messages when that option is enabled. Use it whenever the user gives a link to a video, reel, Short, post, carousel, collection, playlist or profile, asks to analyze an account or a creator, mentions "my collection", "my saved posts", "my favorites" or "my playlist", asks to find prospects or clients on Instagram or TikTok and prepare messages for them, or asks to message someone on Instagram or TikTok.
 ---
 
 # Social video: TikTok, Instagram, YouTube
@@ -26,6 +26,7 @@ Write your answer in the user's language, whatever the language of the video or 
 | Keep a list under a name | `playlist_save` |
 | Know which accounts exist | `accounts` |
 | Find prospects, prepare messages for them (when enabled) | `prospect_*`: see below |
+| Send a direct message on Instagram or TikTok | `message_send` (only if enabled, see below) |
 
 Playlist names match without case or accents, and part of the name is enough. Try the name as the user said it before asking for a link.
 
@@ -117,8 +118,29 @@ Writing a prospect message:
 - First sentence: something true and specific you saw on their profile (a post, their style, their booking link). Then the offer, tied to their situation ("you book through Fresha: a page of your own that links to it…"). One simple question. A last line that makes saying no easy ("if it's not for you, just tell me and I won't come back to it"). Say who the user is.
 - Never invent: no compliment on something you did not see, no shared acquaintance, no past visit, never pose as a customer, no false urgency, no fake discount. If something matters to the prospect (they reject AI, say), respect it in the pitch without lying.
 - One message per person: the server refuses a message too close to another prospect's. Do not work around it by shuffling words; write from what you saw.
-- Advise sending a few a day, by hand, spread out.
+- Advise sending a few a day, by hand, spread out. Never send a prospect message with `message_send`: the user sends those from the app (the server refuses anyway).
+
+## Direct messages
+
+`message_send` exists only when the user enabled messages on their computer (`SOCIAL_VIDEO_MCP_MESSAGING=1`). If the tool is missing, say that messages are off and point to `docs/messaging.md` in the repository; do not send messages some other way, for example through a browser.
+
+It sends ONE message, to ONE person, from one saved account. The rules:
+
+1. **Only a message the user asked for.** The user names the person and what to say. If you write the wording yourself (from a video summary, say), show it and let the user approve or edit it before calling the tool.
+2. **The account.** Use the account the user names. Leave `account` empty only when they name none: the server then uses the platform's default account, or answers that several accounts exist, and then you ask which one sends the message. Never pick one yourself.
+3. **Not sure the conversation opens?** Call with `dry_run=true` first: it checks the recipient and the message box without sending anything.
+4. **Confirmation.** In Claude Code, a dialog shows the user the account, the recipient and the text; only their tick sends it. Without a dialog, the first call returns "NOT SENT YET", a preview and a 6-digit code: show the preview to the user word for word, ask, and only after an explicit yes call again with the same parameters and `confirmation` set to that code. Never pass a code the user has not approved, never reuse one, and if the user changes the text or the recipient, call again without a code to get a new preview.
+5. **After sending**, report what the tool says. "Sent, but not seen in the conversation" means the user should check in the app. "Outcome unknown" means: do not resend; ask the user to look at the conversation first.
+
+Refuse, and say why:
+- the same message to several people, a list of usernames, or "message everyone who…": one person per message, and no copy-paste campaigns (the server refuses identical texts to more than 3 people a day anyway);
+- unsolicited promotional or prospecting messages to strangers, and anything that impersonates someone or pressures the recipient;
+- getting around a limit the server reports (daily cap, delay between messages), including by switching to another of the user's accounts: the limits count all their accounts together. Tell the user the limit instead;
+- spreading messages over several accounts to reach more people;
+- a message to someone in the prospect list who has not answered yet, or who asked not to be contacted: prospect messages are sent by the user, by hand (the server refuses them too).
+
+The limits exist because Instagram and TikTok restrict accounts that send many similar messages, and automated sending is against their terms of service: remind the user of this risk the first time they use messages.
 
 ## What the server does not do
 
-It reads; it does not publish: no upload, no comment, no message. Prospect messages are prepared for the user to send themselves. To publish or schedule posts, point to the connectors made for that if the user has them (vidIQ, Metricool).
+It does not publish: no upload, no comment, no like. Its only outgoing action is the confirmed direct message above, when enabled. Prospect messages are prepared for the user to send themselves. To publish or schedule posts, point to the connectors made for that if the user has them (vidIQ, Metricool).

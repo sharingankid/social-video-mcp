@@ -2,7 +2,7 @@
 
 [← Back to the README](../README.md)
 
-Public videos are read without an account. An account is only needed for private content: private collections, restricted videos, private YouTube playlists.
+Public videos are read without an account. An account is only needed for private content: private collections, restricted videos, private YouTube playlists. Direct messages are also sent from a saved account.
 
 An account is a cookie export (Netscape format), stored per platform and per name:
 
@@ -53,6 +53,7 @@ Save as many accounts as you want per platform, each under its own name (your pe
 - A saved playlist remembers its account, so "summarize my Ecom playlist" uses the right one by itself.
 - Set a default per platform with `--default-account`, so that requests that name no account use it.
 - With several accounts and no default, the server asks instead of guessing.
+- **Direct messages** are sent from one account too, the one you name. The limits count all your accounts of a platform together: see [Direct messages](messaging.md#several-accounts).
 
 ## Cookie safety
 
