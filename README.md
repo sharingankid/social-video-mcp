@@ -50,6 +50,28 @@ Then, in Claude Code:
 
 > Summarize this video: https://www.tiktok.com/@creator/video/…
 
+## Direct messages
+
+Off by default. Once enabled (the `env` part of the Quick start), ask in Claude Code:
+
+> Tell @friend on Instagram that I'll send the summary tonight
+
+> Send "On my way" to @friend on TikTok, from my pro account
+
+- **One message, one person, one account.** You see the account, the recipient and the exact text, and nothing leaves until you confirm.
+- **Built-in limits**: 20 messages per account and per day, 30 seconds between two messages, and the same text is refused after 3 different people.
+- **Not for prospecting.** Messages prepared by prospect research are drafts that you send by hand.
+
+Check that everything works before the first message. Only the last command sends something, after a y/N question:
+
+```bash
+uv run social-video-mcp --message-login instagram            # is the session accepted?
+uv run social-video-mcp --message-check tiktok @friend       # does the conversation open?
+uv run social-video-mcp --send-message instagram @friend "See you tomorrow!"
+```
+
+Full guide: [Direct messages](docs/messaging.md).
+
 ## Tools
 
 | Tool | What it does |
