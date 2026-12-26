@@ -45,6 +45,33 @@ Then, in Claude Code:
 
 > Summarize this video: https://www.tiktok.com/@creator/video/…
 
+## Direct messages
+
+Sending Instagram and TikTok direct messages is on the [`v2-messaging`](https://github.com/sharingankid/social-video-mcp/tree/v2-messaging) branch, so that `main` can never send anything. To get it on an existing install:
+
+```bash
+cd ~/social-video-mcp
+git fetch && git switch v2-messaging
+uv sync --extra messaging
+.venv/bin/playwright install chromium   # browser that sends the messages
+claude mcp remove social-video --scope user
+claude mcp add-json --scope user social-video \
+  "{\"type\":\"stdio\",\"command\":\"$HOME/social-video-mcp/.venv/bin/social-video-mcp\",\"env\":{\"SOCIAL_VIDEO_MCP_MESSAGING\":\"1\"}}"
+cp -r skills/social-video ~/.claude/skills/
+```
+
+Then, in Claude Code:
+
+> Tell @friend on Instagram that I'll send the summary tonight
+
+> Send "On my way" to @friend on TikTok, from my pro account
+
+- **One message, one person, one account.** You see the account, the recipient and the exact text, and nothing leaves until you confirm.
+- **Built-in limits**: 20 messages per account and per day, 30 seconds between two messages, and the same text is refused after 3 different people.
+- **Not for prospecting.** Messages prepared by prospect research are drafts that you send by hand.
+
+Full guide: [Direct messages](https://github.com/sharingankid/social-video-mcp/blob/v2-messaging/docs/messaging.md).
+
 ## Tools
 
 | Tool | What it does |
