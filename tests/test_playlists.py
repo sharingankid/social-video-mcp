@@ -3,6 +3,7 @@
 import http.server
 import json
 import shutil
+import sys
 import threading
 import unittest.mock as mock
 from pathlib import Path
@@ -505,3 +506,23 @@ def test_real_listing_and_pagination_with_ytdlp(video_dir: Path, tmp_path: Path,
             list_playlist(url.replace("list.html", "v1.mp4"), settings)
     finally:
         httpd.shutdown()
+
+
+def test_instagram_saved_posts_read_with_gallery_dl(tmp_path, monkeypatch):
+    log = tmp_path / "gdl.log"
+    monkeypatch.setenv("SOCIAL_VIDEO_MCP__GALLERY_DL", f"{sys.executable} {Path(__file__).with_name('fake_gallery_dl.py')}")
+    monkeypatch.setenv("FAKE_GDL_LOG", str(log))
+    settings = make_settings(tmp_path)
+    cookies = add_test_account(settings, "instagram", "le_test")
+    url = "https://www.instagram.com/le_test/saved/prospects/1789/"
+    page = list_playlist(url, settings, cookies=cookies)
+    assert (page.title, page.owner) == ("prospects", "le_test")
+    assert [e.meta["channel"] for e in page.entries] == ["nails_sara", "cooking_guy"]
+    assert page.entries[0].url == "https://www.instagram.com/p/nails_0/" and not page.has_more
+    assert "like_count" not in page.entries[0].meta
+    assert all("--cookies" in json.loads(line) for line in log.read_text().splitlines())
+    text = server.render_playlist_page(page, None)
+    assert "nails_sara" in text and "fake-for-tests" not in text
+    assert [e.index for e in list_playlist(url, settings, start=2, limit=1, cookies=cookies).entries] == [2]
+    with pytest.raises(PlaylistError, match="account"):
+        list_playlist(url, settings)
