@@ -1,8 +1,8 @@
 """Playlists: reading lists of videos, and the notebook of saved playlists.
 
 Lists yt-dlp can read: TikTok collections and creator playlists, YouTube playlists and channels,
-profiles, hashtags and sounds. What yt-dlp cannot read (Instagram saved posts, TikTok collections
-when TikTok blocks them) is saved as a list of video links instead.
+profiles, hashtags and sounds. Instagram saved posts (all, or one collection) are read with gallery-dl and the account's cookies.
+What yt-dlp cannot read (TikTok collections when TikTok blocks them) can be saved as a list of links.
 The notebook maps a name ("AI ideas") to a link or a list of links, and to the account to use.
 """
 
@@ -149,6 +149,48 @@ def _clean_title(title: str | None, owner: str | None, url: str) -> str | None:
     return title.replace("-", " ").strip() or None
 
 
+def _list_instagram_saved(url: str, start: int, limit: int, cookies: Path | None) -> PlaylistPage:
+    """Instagram saved posts (all, or one collection) read with gallery-dl and the account's cookies.
+    Read only. Likes are left out on purpose: hidden like counts cannot be told apart."""
+    import datetime as dt
+
+    from . import gallery
+
+    if cookies is None or not cookies.is_file():
+        raise PlaylistError("Instagram saved posts are private: name the Instagram account that saved them "
+                            "(account parameter, see the accounts tool).")
+    wanted = start - 1 + limit + 1  # one more post, to know whether more follow
+    try:
+        entries, _ = gallery.with_cookies(
+            cookies, lambda cf: gallery.dump(url, cf, {"max-posts": wanted}), prefer_cookies=True)
+    except gallery.Failed as exc:
+        raise PlaylistError(gallery.explain(exc, url)) from exc
+    posts, seen = [], set()
+    for e in entries:
+        m = e.meta
+        code = m.get("post_shortcode") or m.get("shortcode")
+        if e.kind != "post" or not code or code in seen:
+            continue
+        seen.add(code)
+        meta: dict[str, Any] = {"channel": m.get("username"), "uploader": m.get("fullname"),
+                                "description": (m.get("description") or "")[:500]}
+        try:
+            meta["timestamp"] = int(dt.datetime.strptime(str(m.get("post_date") or m.get("date")),
+                                    "%Y-%m-%d %H:%M:%S").replace(tzinfo=dt.UTC).timestamp())
+        except ValueError:
+            pass
+        posts.append((m.get("post_url") or f"https://www.instagram.com/p/{code}/",
+                      {k: v for k, v in meta.items() if v not in (None, "")}))
+    parts = [p for p in urllib.parse.urlsplit(url).path.split("/") if p]
+    chunk = posts[start - 1:start - 1 + limit]
+    return PlaylistPage(
+        url=url, title=parts[2] if len(parts) > 2 else "All saved posts", kind="Instagram saved posts",
+        owner=parts[0] if parts else None, start=start,
+        entries=[PlaylistEntry(start + i, link, meta) for i, (link, meta) in enumerate(chunk)],
+        has_more=len(posts) > start - 1 + limit,
+    )
+
+
 def list_playlist(
     url: str, settings: Settings, start: int = 1, limit: int = 30, cookies: Path | None = None
 ) -> PlaylistPage:
@@ -157,6 +199,8 @@ def list_playlist(
     from yt_dlp.utils import DownloadError
 
     url = normalize_url(url)
+    if describe_kind(url) == "Instagram saved posts":
+        return _list_instagram_saved(url, start, limit, cookies)
 
     def attempt(cookiefile: str | None) -> dict[str, Any]:
         # One more video than requested, to know whether more follow.
